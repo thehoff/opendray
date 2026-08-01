@@ -257,12 +257,17 @@ export function SessionsPage() {
   const showList = !listCollapsed || !currentId
 
   return (
-    <div className="h-full flex">
+    // overflow-hidden + min-h-0 at every level: no column's min-content
+    // height may ever grow the page past the viewport — the claude
+    // prompt is bottom-anchored, so any page growth pushes the
+    // most-used input row off-screen (seen on Brave/macOS where zoom
+    // and scrollbar gutters shrink the effective viewport).
+    <div className="h-full flex overflow-hidden">
       {showList && (
         <SessionList onSpawn={() => setSpawnOpen(true)} onOpen={handleOpen} />
       )}
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <SessionTabs onCloseTab={handleCloseTab} />
 
         {!currentId ? (

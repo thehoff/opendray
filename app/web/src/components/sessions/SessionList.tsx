@@ -158,7 +158,7 @@ export function SessionList({ onSpawn, onOpen }: SessionListProps) {
   }
 
   return (
-    <aside className="w-72 shrink-0 border-r border-border flex flex-col bg-background">
+    <aside className="w-72 shrink-0 min-h-0 overflow-hidden border-r border-border flex flex-col bg-background">
       <div className="h-14 px-3 flex items-center justify-between border-b border-border">
         <div className="flex items-baseline gap-1.5">
           <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-muted-foreground">

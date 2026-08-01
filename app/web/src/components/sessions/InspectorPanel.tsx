@@ -88,7 +88,7 @@ export function InspectorPanel({ session }: InspectorPanelProps) {
     <aside
       ref={asideRef}
       style={{ width }}
-      className="shrink-0 border-l border-border bg-background flex flex-col relative"
+      className="shrink-0 min-h-0 overflow-hidden border-l border-border bg-background flex flex-col relative"
     >
       {/* Drag handle: a 6px column on the absolute left edge of
           the panel. Hover and active states highlight the inner
