@@ -148,11 +148,13 @@ trust_level = "trusted"
 	}
 }
 
-func TestRenderCodexMCP_SkipsNonStdio(t *testing.T) {
+func TestRenderCodexMCP_TransportSupport(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	dir := t.TempDir()
 	servers := []MCPServer{
 		{Name: "remote", Transport: "http", URL: "https://x"},
+		{Name: "authed", Transport: "http", URL: "https://y", Headers: map[string]string{"Authorization": "Bearer z"}},
+		{Name: "events", Transport: "sse", URL: "https://s"},
 		{Name: "stdio", Command: "node"},
 	}
 	_, env, err := renderMCP("codex", dir, "", "", servers)
@@ -160,11 +162,20 @@ func TestRenderCodexMCP_SkipsNonStdio(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := os.ReadFile(filepath.Join(env["CODEX_HOME"], "config.toml"))
-	if strings.Contains(string(body), "remote") {
-		t.Errorf("non-stdio server leaked: %s", body)
+	str := string(body)
+	// Streamable HTTP is rendered as a url block (codex >= 0.144).
+	if !strings.Contains(str, "[mcp_servers.remote]\nurl = \"https://x\"") {
+		t.Errorf("http server not rendered as url block: %s", str)
 	}
-	if !strings.Contains(string(body), "stdio") {
-		t.Errorf("stdio server missing: %s", body)
+	if !strings.Contains(str, "[mcp_servers.stdio]") {
+		t.Errorf("stdio server missing: %s", str)
+	}
+	// Header-bearing http (auth not renderable yet) and SSE stay excluded.
+	if strings.Contains(str, "authed") {
+		t.Errorf("header-bearing http server leaked: %s", str)
+	}
+	if strings.Contains(str, "events") {
+		t.Errorf("sse server leaked: %s", str)
 	}
 }
 

@@ -683,14 +683,26 @@ func stdioMCPServerSpec(s MCPServer) map[string]any {
 func renderCodexMCP(baseDir string, servers []MCPServer) ([]string, map[string]string, error) {
 	var blocks []string
 	for _, s := range servers {
-		// Codex stable supports stdio only.
-		if s.Transport != "" && s.Transport != "stdio" {
+		switch s.Transport {
+		case "", "stdio":
+			if s.Command == "" {
+				continue
+			}
+			blocks = append(blocks, codexServerBlock(s))
+		case "http":
+			// Codex >= 0.144 supports streamable HTTP servers natively
+			// ([mcp_servers.<name>] url = "…"; `codex mcp add --url`).
+			// Verified 2026-08-01 against codex-cli 0.144.1 with a live
+			// tool round-trip. Headers aren't rendered yet, so skip
+			// servers that need them rather than half-configure auth.
+			// SSE-only servers stay excluded — codex has no SSE client.
+			if s.URL == "" || len(s.Headers) > 0 {
+				continue
+			}
+			blocks = append(blocks, codexURLServerBlock(s))
+		default:
 			continue
 		}
-		if s.Command == "" {
-			continue
-		}
-		blocks = append(blocks, codexServerBlock(s))
 	}
 	if len(blocks) == 0 {
 		return nil, nil, nil
@@ -776,6 +788,15 @@ func codexServerBlock(s MCPServer) string {
 		}
 		b.WriteString(" }\n")
 	}
+	return b.String()
+}
+
+// codexURLServerBlock renders a streamable-HTTP MCP server for codex's
+// config.toml — the shape `codex mcp add <name> --url <url>` writes.
+func codexURLServerBlock(s MCPServer) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[mcp_servers.%s]\n", tomlKey(s.Name))
+	fmt.Fprintf(&b, "url = %s\n", tomlString(s.URL))
 	return b.String()
 }
 
