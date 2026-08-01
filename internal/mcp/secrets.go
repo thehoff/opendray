@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -411,7 +412,32 @@ func validSecretKey(k string) bool {
 
 // ── encryption ──────────────────────────────────────────────────────
 
+// keychainTimeout bounds the Secret Service round-trip. On headless
+// Linux (SSH session, no desktop) the DBus activation for a keyring
+// daemon can block indefinitely instead of erroring; a slow keychain
+// is treated as unavailable so LoadSecrets degrades to plaintext mode
+// rather than hanging session creation.
+const keychainTimeout = 3 * time.Second
+
 func loadOrCreateKeychainKey() ([]byte, error) {
+	type result struct {
+		key []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		k, err := loadOrCreateKeychainKeyBlocking()
+		ch <- result{k, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.key, r.err
+	case <-time.After(keychainTimeout):
+		return nil, errors.New("keychain timed out (no usable Secret Service daemon)")
+	}
+}
+
+func loadOrCreateKeychainKeyBlocking() ([]byte, error) {
 	encoded, err := keyring.Get(keyringService, keyringAccount)
 	if err == nil && encoded != "" {
 		decoded, derr := base64.StdEncoding.DecodeString(encoded)
