@@ -171,21 +171,20 @@ func (w *SummarizerWorker) Run(ctx context.Context, req Request) (Response, erro
 // registry's default (IsDefault=true, else alphabetically first).
 func (w *SummarizerWorker) pickProvider(ctx context.Context) (summarizer.ProviderRow, error) {
 	if w.cfg.SummarizerID != "" {
-		// Force decryption by going through Build().
+		// Build() validates the row's config (kind / model / cipher).
 		if _, err := w.reg.Build(ctx, w.cfg.SummarizerID); err != nil {
 			return summarizer.ProviderRow{}, err
 		}
-		// Re-read with the now-decrypted plaintext key.
-		fresh, err := w.reg.ListEnabledRows(ctx)
+		// Re-read through the decrypting single-row fetch —
+		// ListEnabledRows never carries plaintext keys.
+		row, err := w.reg.GetRow(ctx, w.cfg.SummarizerID)
 		if err != nil {
 			return summarizer.ProviderRow{}, err
 		}
-		for _, r := range fresh {
-			if r.ID == w.cfg.SummarizerID {
-				return r, nil
-			}
+		if !row.Enabled {
+			return summarizer.ProviderRow{}, fmt.Errorf("summarizer worker: configured provider %s not found / disabled", w.cfg.SummarizerID)
 		}
-		return summarizer.ProviderRow{}, fmt.Errorf("summarizer worker: configured provider %s not found / disabled", w.cfg.SummarizerID)
+		return row, nil
 	}
 	rows, err := w.reg.ListEnabledRows(ctx)
 	if err != nil {
@@ -201,17 +200,15 @@ func (w *SummarizerWorker) pickProvider(ctx context.Context) (summarizer.Provide
 			break
 		}
 	}
-	// Build to decrypt API key.
+	// Build validates; the decrypting single-row fetch carries the key.
 	if _, err := w.reg.Build(ctx, pick.ID); err != nil {
 		return summarizer.ProviderRow{}, err
 	}
-	fresh, _ := w.reg.ListEnabledRows(ctx)
-	for _, r := range fresh {
-		if r.ID == pick.ID {
-			return r, nil
-		}
+	row, err := w.reg.GetRow(ctx, pick.ID)
+	if err != nil {
+		return summarizer.ProviderRow{}, err
 	}
-	return pick, nil
+	return row, nil
 }
 
 func truncate(s string, max int) string {

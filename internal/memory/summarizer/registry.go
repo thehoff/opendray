@@ -78,6 +78,15 @@ func (r *Registry) Default(ctx context.Context) (Provider, error) {
 	return nil, ErrNoProviderConfigured
 }
 
+// GetRow returns a single provider row with its API key decrypted
+// (store.GetProvider). Workers that make their own HTTP calls must use
+// this — ListEnabledRows deliberately never carries plaintext keys, so
+// re-reading a row through it yields an empty APIKeyPlaintext and the
+// upstream API rejects the call with 401.
+func (r *Registry) GetRow(ctx context.Context, id string) (ProviderRow, error) {
+	return r.store.GetProvider(ctx, id)
+}
+
 // ListEnabledRows is a thin convenience for handlers that just
 // want to render a select dropdown — never decrypts plaintext.
 func (r *Registry) ListEnabledRows(ctx context.Context) ([]ProviderRow, error) {
