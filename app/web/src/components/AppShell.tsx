@@ -35,8 +35,16 @@ export function AppShell() {
           h-svh locks the shell to the address-bar-visible height, which
           leaves the bottom of the chat clipped past the visible viewport
           when the keyboard is up. h-dvh tracks the live viewport so the
-          shell always fits exactly what the user can see. */}
-      <div className="h-dvh flex flex-col bg-background text-foreground">
+          shell always fits exactly what the user can see.
+
+          h-full (html/body/#root are height:100%) is the primary size:
+          some desktop browsers (Brave/macOS, measured live) resolve
+          100dvh TALLER than the real window — they treat their own
+          toolbar chrome as retractable — which pushed the shell ~40px
+          past the viewport and the terminal's bottom-anchored prompt
+          off-screen. The layout viewport (100%) never lies on desktop;
+          max-h-dvh keeps the mobile keyboard/address-bar behaviour. */}
+      <div className="h-full max-h-dvh flex flex-col bg-background text-foreground">
         <Topbar onOpenPalette={() => setPaletteOpen(true)} />
         <HealthBanner />
         <div className="flex-1 flex overflow-hidden min-h-0 relative">
