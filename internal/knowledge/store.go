@@ -320,9 +320,16 @@ func (s *Store) FindEntityByName(ctx context.Context, entityType EntityType, nam
 // ListProjectScopeKeys returns the distinct project scope keys (cwds) present
 // in the graph. Drives the reflect sweep over projects.
 func (s *Store) ListProjectScopeKeys(ctx context.Context) ([]string, error) {
+	// Graph scope keys alone are a chicken-and-egg for fresh projects:
+	// no anchored facts yet → no scope key → the overview sweep never
+	// runs → the project screen stays empty no matter how often the
+	// operator hits Generate. A project with journal entries (a session
+	// actually ended there) is real work — include it in the sweep.
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT scope_key FROM knowledge_nodes
-		WHERE scope = 'project' AND scope_key <> '' AND archived_at IS NULL`)
+		WHERE scope = 'project' AND scope_key <> '' AND archived_at IS NULL
+		UNION
+		SELECT DISTINCT cwd FROM session_logs WHERE cwd <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("knowledge: list project scope keys: %w", err)
 	}
