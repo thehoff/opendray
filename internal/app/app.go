@@ -1435,7 +1435,8 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 					dbtoolHandlers.Mount(r)
 				}
 				cortexHandlers.Mount(r)
-				roundTableHandlers.Mount(r) // ROUND TABLE (experimental)
+				roundTableHandlers.Mount(r)         // ROUND TABLE (experimental)
+				roundTableHandlers.MountProfiles(r) // reusable table configs
 				r.Get("/integrations/_events", eventsHandler.Serve)
 			})
 		},

@@ -197,6 +197,39 @@ export async function createRoundTable(
   })
 }
 
+// ── Profiles: named, reusable table configurations ──────────────────
+
+export interface RoundTableProfile {
+  id: string
+  name: string
+  seats: Seat[]
+  framing?: string
+  created_at: string
+  updated_at: string
+}
+
+export async function listRoundTableProfiles(): Promise<RoundTableProfile[]> {
+  const res = await api<{ profiles: RoundTableProfile[] }>(
+    '/api/v1/round-table-profiles',
+  )
+  return res.profiles
+}
+
+export async function createRoundTableProfile(input: {
+  name: string
+  seats: Seat[]
+  framing?: string
+}): Promise<RoundTableProfile> {
+  return api<RoundTableProfile>('/api/v1/round-table-profiles', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export async function deleteRoundTableProfile(id: string): Promise<void> {
+  await api<void>(`/api/v1/round-table-profiles/${id}`, { method: 'DELETE' })
+}
+
 // POST a message. @mentioned members (@claude/@codex/@antigravity/@grok/
 // @opencode/@all) reply asynchronously — poll GET while replies land.
 export async function postMessage(id: string, content: string): Promise<Message> {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { FolderOpen } from 'lucide-react'
+import { BookmarkPlus, FolderOpen, Trash2 } from 'lucide-react'
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -11,10 +11,15 @@ import { Label } from '@/components/ui/label'
 import { FileBrowserDialog } from '@/components/sessions/FileBrowserDialog'
 import {
   createRoundTable,
+  createRoundTableProfile,
+  deleteRoundTableProfile,
+  listRoundTableProfiles,
   listSeatModels,
   SEAT_MODEL_DEFAULT,
+  SEAT_PROVIDERS,
   SEAT_SUPPORTS_ACCOUNT,
   type RoundTable,
+  type RoundTableProfile,
   type SeatProvider,
 } from '@/lib/roundtable'
 import { listClaudeAccounts } from '@/lib/claudeAccounts'
@@ -57,6 +62,74 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
   const [cwd, setCwd] = useState('')
   const [framing, setFraming] = useState('')
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [profileId, setProfileId] = useState('')
+
+  // Saved panel configurations — picking one pre-fills seats / models /
+  // personas / framing so recurring panels are one click, not a form.
+  const profilesQuery = useQuery({
+    queryKey: ['round-table-profiles'],
+    queryFn: listRoundTableProfiles,
+    enabled: open,
+  })
+
+  const applyProfile = (p: RoundTableProfile) => {
+    setProfileId(p.id)
+    const provs = p.seats
+      .map((s) => s.provider)
+      .filter((x): x is SeatProvider =>
+        (SEAT_PROVIDERS as readonly string[]).includes(x),
+      )
+    setSeats(provs)
+    const nextModels: Partial<Record<SeatProvider, string>> = {}
+    const nextPersonas: Partial<Record<SeatProvider, string>> = {}
+    const nextAccounts: Partial<Record<SeatProvider, string>> = {}
+    for (const s of p.seats) {
+      const prov = s.provider as SeatProvider
+      if (s.model) nextModels[prov] = s.model
+      if (s.persona) nextPersonas[prov] = s.persona
+      if (s.account_id) nextAccounts[prov] = s.account_id
+    }
+    setModels(nextModels)
+    setPersonas(nextPersonas)
+    setSeatAccounts(nextAccounts)
+    setFraming(p.framing ?? '')
+  }
+
+  const saveProfile = useMutation({
+    mutationFn: () => {
+      const name = window.prompt('Profile name (e.g. "council review")')
+      if (!name?.trim()) return Promise.reject(new Error('cancelled'))
+      return createRoundTableProfile({
+        name: name.trim(),
+        framing: framing.trim() || undefined,
+        seats: seats.map((provider) => ({
+          provider,
+          model: models[provider]?.trim() || undefined,
+          account_id: SEAT_SUPPORTS_ACCOUNT.has(provider)
+            ? seatAccounts[provider]?.trim() || undefined
+            : undefined,
+          persona: personas[provider]?.trim() || undefined,
+        })),
+      })
+    },
+    onSuccess: (p) => {
+      setProfileId(p.id)
+      qc.invalidateQueries({ queryKey: ['round-table-profiles'] })
+      toast.success(`Profile "${p.name}" saved`)
+    },
+    onError: (e: Error) => {
+      if (e.message !== 'cancelled') toast.error(e.message)
+    },
+  })
+
+  const removeProfile = useMutation({
+    mutationFn: (id: string) => deleteRoundTableProfile(id),
+    onSuccess: () => {
+      setProfileId('')
+      qc.invalidateQueries({ queryKey: ['round-table-profiles'] })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
 
   // Selectable models per provider (antigravity enumerated live from the CLI).
   const modelsQuery = useQuery({
@@ -156,6 +229,61 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
         </p>
 
         <div className="flex flex-col gap-4 mt-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="rt-profile">Profile</Label>
+            <div className="flex items-center gap-1.5">
+              <select
+                id="rt-profile"
+                value={profileId}
+                onChange={(e) => {
+                  const p = (profilesQuery.data ?? []).find(
+                    (x) => x.id === e.target.value,
+                  )
+                  if (p) applyProfile(p)
+                  else setProfileId('')
+                }}
+                className="flex-1 h-8 rounded-md border border-border bg-background px-2 text-[12px]"
+              >
+                <option value="">
+                  {(profilesQuery.data?.length ?? 0) === 0
+                    ? 'No saved profiles yet'
+                    : 'Start from a profile…'}
+                </option>
+                {(profilesQuery.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {p.seats.map((s) => s.provider).join(', ')}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                title="Save the current configuration as a profile"
+                disabled={seats.length === 0 || saveProfile.isPending}
+                onClick={() => saveProfile.mutate()}
+              >
+                <BookmarkPlus className="size-3.5" />
+              </Button>
+              {profileId && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  title="Delete the selected profile"
+                  disabled={removeProfile.isPending}
+                  onClick={() => {
+                    if (window.confirm('Delete this profile?')) {
+                      removeProfile.mutate(profileId)
+                    }
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <Label>{t('web.roundTable.dialog.seats')}</Label>
             <SeatPicker
