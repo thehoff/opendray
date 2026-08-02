@@ -79,8 +79,12 @@ func (h *Handlers) kickoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parent_dir must be absolute"})
 		return
 	}
-	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parent_dir does not exist"})
+	// Create the parent chain rather than rejecting it — kicking off
+	// into a fresh area (~/code/newclient/…) shouldn't need a shell
+	// detour first. Worst case for a typo is an empty directory.
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("parent_dir: %v", err)})
 		return
 	}
 	dir := filepath.Join(parent, name)
