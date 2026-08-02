@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -156,6 +157,7 @@ func (w *SummarizerWorker) Run(ctx context.Context, req Request) (Response, erro
 			content = strings.TrimSpace(envelope.Choices[0].Message.ReasoningContent)
 		}
 	}
+	content = stripThinkBlocks(content)
 	return Response{
 		Content:    content,
 		DurationMS: dur,
@@ -209,6 +211,17 @@ func (w *SummarizerWorker) pickProvider(ctx context.Context) (summarizer.Provide
 		return summarizer.ProviderRow{}, err
 	}
 	return row, nil
+}
+
+// thinkBlockRe matches a leading <think>…</think> reasoning block.
+// Reasoning models (MiniMax M-series, DeepSeek-R1 style) emit their
+// chain-of-thought inline in content; a summarizer consumer wants only
+// the answer. An unclosed tag (truncated response) drops everything —
+// better an empty draft than reasoning soup in a KB page.
+var thinkBlockRe = regexp.MustCompile(`(?s)^\s*<think>(?:.*?</think>|.*$)\s*`)
+
+func stripThinkBlocks(s string) string {
+	return strings.TrimSpace(thinkBlockRe.ReplaceAllString(s, ""))
 }
 
 func truncate(s string, max int) string {
