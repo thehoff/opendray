@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Plus, Users } from 'lucide-react'
@@ -19,6 +20,18 @@ export function RoundTablePanel() {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+
+  // ?open=<id> — deep link from the project screen's "Convene council"
+  // (which creates the table directly, then navigates here). Select it
+  // and strip the param, mirroring the sessions page contract.
+  const search = useSearch({ strict: false }) as { open?: string }
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (!search.open) return
+    setSelected(search.open)
+    navigate({ to: '/round-tables', search: {}, replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.open])
 
   const list = useQuery({
     queryKey: ['round-tables'],

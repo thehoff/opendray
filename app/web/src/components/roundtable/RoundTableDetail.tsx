@@ -32,6 +32,7 @@ import {
   reopenRoundTable,
   continueRoundTable,
   deleteRoundTable,
+  fetchExportMarkdown,
   getRoundTable,
   postMessage,
   summarizeRoundTable,
@@ -61,6 +62,7 @@ export function RoundTableDetail({
   const navigate = useNavigate()
   const [draft, setDraft] = useState('')
   const [handoffOpen, setHandoffOpen] = useState(false)
+  const [concludeMode, setConcludeMode] = useState(false)
   const [kickoffOpen, setKickoffOpen] = useState(false)
   const [rolesOpen, setRolesOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
@@ -228,12 +230,30 @@ export function RoundTableDetail({
             variant="accent"
             size="sm"
             disabled={messages.length === 0}
-            onClick={() => setHandoffOpen(true)}
+            onClick={() => {
+              setConcludeMode(false)
+              setHandoffOpen(true)
+            }}
             title={t('web.roundTable.handoff.title')}
           >
             <Rocket className="size-3.5" />
             {t('web.roundTable.handoff.button')}
           </Button>
+          {rt.cwd && (
+            <Button
+              variant="accent"
+              size="sm"
+              disabled={messages.length === 0}
+              onClick={() => {
+                setConcludeMode(true)
+                setHandoffOpen(true)
+              }}
+              title="Write the full record to docs/roundtables/ and start a session from it"
+            >
+              <FolderDown className="size-3.5" />
+              Conclude
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -247,7 +267,7 @@ export function RoundTableDetail({
             variant="outline"
             size="sm"
             disabled={messages.length === 0}
-            onClick={() => exportMarkdown(rt, messages)}
+            onClick={() => exportViaServer(rt.id)}
             title="Download this discussion as a markdown file"
           >
             <Download className="size-3.5" />
@@ -269,7 +289,7 @@ export function RoundTableDetail({
               size="sm"
               disabled={messages.length === 0}
               onClick={() => {
-                saveToProject(rt, messages)
+                saveToProject(rt)
                   .then((rel) =>
                     toast.success('Saved to project', { description: rel }),
                   )
@@ -438,9 +458,11 @@ export function RoundTableDetail({
 
       <KickoffDialog
         rt={rt}
+        // Latest summary if one exists; the dialog fetches the full
+        // server-rendered export as its fallback when this is empty.
         framingPrefill={
           [...messages].reverse().find((m) => m.kind === 'summary')?.content ??
-          buildMarkdown(rt, messages).content
+          ''
         }
         open={kickoffOpen}
         onClose={() => setKickoffOpen(false)}
@@ -452,6 +474,7 @@ export function RoundTableDetail({
       />
       <HandoffDialog
         rt={rt}
+        conclude={concludeMode}
         open={handoffOpen}
         onClose={() => setHandoffOpen(false)}
         onDone={(sessionId) => {
@@ -464,76 +487,28 @@ export function RoundTableDetail({
   )
 }
 
-// buildMarkdown assembles the thread into a .md document mirroring the
-// chat display — message content is already markdown, so it goes in
-// verbatim under a speaker heading.
-function buildMarkdown(
-  rt: RoundTable,
-  messages: Message[],
-): { filename: string; content: string } {
-  const lines: string[] = []
-  lines.push(`# Round Table: ${rt.topic || 'Untitled'}`)
-  lines.push('')
-  lines.push(`- **Status:** ${rt.status}`)
-  if (rt.cwd) lines.push(`- **Project:** \`${rt.cwd}\``)
-  lines.push(
-    `- **Members:** ${rt.seats
-      .map(
-        (s) =>
-          s.provider +
-          (s.model ? ` (${s.model})` : '') +
-          (s.persona ? ` — ${s.persona}` : ''),
-      )
-      .join('; ')}`,
-  )
-  lines.push(`- **Exported:** ${new Date().toLocaleString()}`)
-  if (rt.framing) {
-    lines.push('', '## Framing', '', rt.framing.trim())
-  }
-  lines.push('', '---', '')
-  for (const m of messages) {
-    const when = new Date(m.created_at).toLocaleString()
-    const who =
-      m.role === 'operator'
-        ? 'Operator'
-        : m.role === 'system'
-          ? 'System'
-          : (m.seat_provider ?? 'member')
-    const tag = m.kind === 'summary' ? ' — Summary' : ''
-    lines.push(`### ${who}${tag} · ${when}`, '')
-    lines.push(m.content.trim(), '')
-  }
-  const slug =
-    (rt.topic || 'round-table')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'round-table'
-  return {
-    filename: `${slug}-${new Date().toISOString().slice(0, 10)}.md`,
-    content: lines.join('\n'),
+// exportViaServer downloads the canonical server-rendered export —
+// the single renderer (Go, golden-tested); no client-side markdown.
+async function exportViaServer(rtId: string) {
+  try {
+    const { filename, content } = await fetchExportMarkdown(rtId)
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    toast.error('Export failed', { description: (e as Error).message })
   }
 }
 
-function exportMarkdown(rt: RoundTable, messages: Message[]) {
-  const { filename, content } = buildMarkdown(rt, messages)
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-// saveToProject writes the same export into the round table's project
-// directory under docs/roundtables/ via the gateway fs API, so the
-// discussion lands next to the code it was about (and in git, if the
-// operator wants to commit it).
-async function saveToProject(rt: RoundTable, messages: Message[]) {
+// saveToProject writes the server-rendered export into the round
+// table's project directory under docs/roundtables/ via the fs API.
+async function saveToProject(rt: RoundTable) {
   if (!rt.cwd) return
-  const { filename, content } = buildMarkdown(rt, messages)
-  // Idempotence: mkdir collisions are fine, only the upload must succeed.
+  const { filename, content } = await fetchExportMarkdown(rt.id)
   await makeDir(rt.cwd, 'docs').catch(() => {})
   await makeDir(`${rt.cwd}/docs`, 'roundtables').catch(() => {})
   await uploadFile({

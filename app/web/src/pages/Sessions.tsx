@@ -77,7 +77,10 @@ export function SessionsPage() {
   // for the list to actually contain the row (the escalate flow
   // invalidates ['sessions'], so it lands within one refetch), open it,
   // then strip the param so a manual tab switch isn't yanked back.
-  const search = useSearch({ strict: false }) as { open?: string }
+  const search = useSearch({ strict: false }) as {
+    open?: string
+    spawn?: string
+  }
   const navigate = useNavigate()
   const openedParamRef = useRef<string | null>(null)
   useEffect(() => {
@@ -90,6 +93,18 @@ export function SessionsPage() {
     open({ id: target.id, name: target.name || target.provider_id })
     navigate({ to: '/sessions', search: {}, replace: true })
   }, [search.open, sessions, open, navigate])
+
+  // ?spawn=<cwd> — deep link from the project screen's "New session":
+  // open the spawn dialog pre-filled with the project dir, then strip
+  // the param (same replace pattern as ?open= above).
+  const [spawnCwd, setSpawnCwd] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (!search.spawn) return
+    setSpawnCwd(search.spawn)
+    setSpawnOpen(true)
+    navigate({ to: '/sessions', search: {}, replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.spawn])
 
   const remove = useMutation({
     mutationFn: removeSession,
@@ -384,6 +399,7 @@ export function SessionsPage() {
       <SpawnDialog
         open={spawnOpen}
         onOpenChange={setSpawnOpen}
+        defaultCwd={spawnCwd}
         onSpawned={(s) => open({ id: s.id, name: s.name || s.provider_id })}
       />
       <SelectCopyDialog

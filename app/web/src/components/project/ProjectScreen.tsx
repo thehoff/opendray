@@ -26,10 +26,13 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  TerminalSquare,
   Trash2,
   Unlock,
+  Users,
   X,
 } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
@@ -72,6 +75,11 @@ import {
   restoreMemory,
 } from '@/lib/memory'
 import { draftKB } from '@/lib/knowledge'
+import {
+  createRoundTable,
+  listRoundTableProfiles,
+  type RoundTableProfile,
+} from '@/lib/roundtable'
 import { MemoryHealthCard } from '@/components/project/MemoryHealthCard'
 import { ConflictsPanel } from '@/components/project/ConflictsPanel'
 import { JournalStalePanel } from '@/components/project/JournalStalePanel'
@@ -139,6 +147,7 @@ function useDocLabel(section?: BlueprintSection) {
 export function ProjectScreen({ cwd }: ProjectScreenProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState('overview')
   const [blueprintOpen, setBlueprintOpen] = useState(false)
 
@@ -249,6 +258,19 @@ export function ProjectScreen({ cwd }: ProjectScreenProps) {
             </div>
           </div>
           <div className="flex flex-none items-center gap-2">
+            <Button
+              size="sm"
+              variant="accent"
+              className="flex-none"
+              onClick={() =>
+                navigate({ to: '/sessions', search: { spawn: cwd } })
+              }
+              title="Spawn a working session in this project"
+            >
+              <TerminalSquare className="mr-1 h-3 w-3" />
+              New session
+            </Button>
+            <ConveneCouncilButton cwd={cwd} docs={docsQuery.data ?? []} />
             <Button
               size="sm"
               variant="outline"
@@ -1420,6 +1442,122 @@ function ResetButton({ cwd, onDone }: ResetButtonProps) {
               {t('web.project.reset.deleteForever')}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+// ─── Convene council: one click from project → seated round table ────
+//
+// Creates the table DIRECTLY from a saved profile (no cross-route
+// dialog state — council finding): seats/personas come from the
+// profile, framing is COMPOSED (profile framing + project overview/goal
+// excerpt, never overwritten), cwd binds the table to this project.
+// Then navigates to /round-tables?open=<id>.
+function ConveneCouncilButton({
+  cwd,
+  docs,
+}: {
+  cwd: string
+  docs: ProjectDoc[]
+}) {
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+
+  const profilesQuery = useQuery({
+    queryKey: ['round-table-profiles'],
+    queryFn: listRoundTableProfiles,
+    enabled: open,
+  })
+
+  const projectContext = () => {
+    const excerpt = (kind: string, budget: number) => {
+      const d = docs.find((x) => x.kind === kind)
+      const body = (d?.content ?? '').trim()
+      if (!body) return ''
+      return body.length > budget ? body.slice(0, budget) + '…' : body
+    }
+    const parts = [
+      excerpt('overview', 2000),
+      excerpt('goal', 2000),
+    ].filter(Boolean)
+    if (parts.length === 0) return ''
+    return `PROJECT CONTEXT (auto-seeded from ${cwd}):\n\n${parts.join('\n\n---\n\n')}`
+  }
+
+  const convene = useMutation({
+    mutationFn: (p: RoundTableProfile) => {
+      const ctx = projectContext()
+      const framing = [p.framing?.trim(), ctx].filter(Boolean).join('\n\n---\n\n')
+      return createRoundTable({
+        cwd,
+        framing: framing || undefined,
+        seats: p.seats,
+      })
+    },
+    onSuccess: (rt) => {
+      setOpen(false)
+      navigate({ to: '/round-tables', search: { open: rt.id } })
+    },
+    onError: (e: Error) => toast.error('Convene failed', { description: e.message }),
+  })
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        className="flex-none"
+        onClick={() => setOpen(true)}
+        title="Start a round-table discussion bound to this project"
+      >
+        <Users className="mr-1 h-3 w-3" />
+        Convene council
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          if (!o) setOpen(false)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogTitle>Convene council</DialogTitle>
+          <p className="text-xs text-muted-foreground -mt-1">
+            Pick a saved panel. Seats and personas come from the profile;
+            the framing is seeded with this project&apos;s overview and
+            goal so members arrive knowing the project.
+          </p>
+          <div className="mt-2 flex flex-col gap-2">
+            {(profilesQuery.data ?? []).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                disabled={convene.isPending}
+                onClick={() => convene.mutate(p)}
+                className="rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-card/60 disabled:opacity-50"
+              >
+                <div className="font-medium">{p.name}</div>
+                <div className="text-[11px] text-muted-foreground">
+                  {p.seats.map((s) => s.provider).join(', ')}
+                </div>
+              </button>
+            ))}
+            {(profilesQuery.data?.length ?? 0) === 0 &&
+              !profilesQuery.isLoading && (
+                <p className="text-[12px] text-muted-foreground">
+                  No saved profiles yet — create one from the Round Table
+                  page (save the current configuration in the create
+                  dialog), then convene from here in one click.
+                </p>
+              )}
+            {convene.isPending && (
+              <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                Convening…
+              </div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </>

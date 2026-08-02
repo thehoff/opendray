@@ -13,7 +13,11 @@ import { FileBrowserDialog } from '@/components/sessions/FileBrowserDialog'
 import { listProviders } from '@/lib/catalog'
 import { listClaudeAccounts } from '@/lib/claudeAccounts'
 import { cn } from '@/lib/utils'
-import { handoffRoundTable, type RoundTable } from '@/lib/roundtable'
+import {
+  closeRoundTable,
+  handoffRoundTable,
+  type RoundTable,
+} from '@/lib/roundtable'
 
 // Per-provider bypass / autonomy flag — mirrors SpawnDialog so the handoff
 // session can start in skip-permissions / YOLO mode just like a normal
@@ -30,9 +34,14 @@ interface Props {
   open: boolean
   onClose: () => void
   onDone: (sessionId: string) => void
+  // Conclude mode: writes the full thread export into the project as a
+  // durable record (docs/roundtables/) and seeds the session with a
+  // pointer to that file + the operator's objective. Closes an active
+  // table first (the record is a snapshot of a finished discussion).
+  conclude?: boolean
 }
 
-export function HandoffDialog({ rt, open, onClose, onDone }: Props) {
+export function HandoffDialog({ rt, open, onClose, onDone, conclude }: Props) {
   const { t } = useTranslation()
   const hasPrior = !!rt.resulting_session_id
 
@@ -51,6 +60,7 @@ export function HandoffDialog({ rt, open, onClose, onDone }: Props) {
   const [cwd, setCwd] = useState(rt.cwd ?? '')
   const [bypassEnabled, setBypassEnabled] = useState(false)
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [objective, setObjective] = useState('')
 
   useEffect(() => {
     setContinueExisting(hasPrior)
@@ -82,23 +92,38 @@ export function HandoffDialog({ rt, open, onClose, onDone }: Props) {
     !continueExisting && bypassEnabled ? BYPASS_FLAGS[providerId] : undefined
 
   const run = useMutation({
-    mutationFn: () =>
-      handoffRoundTable(rt.id, {
+    mutationFn: async () => {
+      // Conclude requires a closed table — the record is a snapshot.
+      // "Close & conclude" in one click when it's still active.
+      if (conclude && rt.status === 'active') {
+        await closeRoundTable(rt.id)
+      }
+      return handoffRoundTable(rt.id, {
         provider: providerId,
         cwd: cwd.trim(),
         account_id: isClaude && accountId ? accountId : undefined,
         force_new: !continueExisting,
         args: bypassFlags,
-      }),
-    onSuccess: ({ session_id }) => {
-      toast.success(t('web.roundTable.handoff.started'))
+        write_record: conclude || undefined,
+        objective: conclude ? objective.trim() : undefined,
+      })
+    },
+    onSuccess: ({ session_id, record }) => {
+      toast.success(
+        conclude && record
+          ? `Record written to ${record}`
+          : t('web.roundTable.handoff.started'),
+      )
       onDone(session_id)
     },
     onError: (e: Error) => toast.error(e.message),
   })
 
   // Continuing needs nothing else; a new session needs a provider + cwd.
-  const canRun = continueExisting || (providerId !== '' && cwd.trim() !== '')
+  // Conclude additionally demands the one-line objective.
+  const canRun =
+    (continueExisting || (providerId !== '' && cwd.trim() !== '')) &&
+    (!conclude || objective.trim() !== '')
 
   return (
     <Dialog
@@ -108,10 +133,31 @@ export function HandoffDialog({ rt, open, onClose, onDone }: Props) {
       }}
     >
       <DialogContent className="max-w-lg">
-        <DialogTitle>{t('web.roundTable.handoff.title')}</DialogTitle>
+        <DialogTitle>
+          {conclude ? 'Conclude to session' : t('web.roundTable.handoff.title')}
+        </DialogTitle>
         <p className="text-xs text-muted-foreground -mt-1">
-          {t('web.roundTable.handoff.description')}
+          {conclude
+            ? 'Writes the full discussion to docs/roundtables/ in your repo and starts a session from that record. Use Handoff instead to continue without writing a record.'
+            : t('web.roundTable.handoff.description')}
         </p>
+        {conclude && (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="ho-objective">Objective</Label>
+            <Input
+              id="ho-objective"
+              value={objective}
+              onChange={(e) => setObjective(e.target.value)}
+              placeholder="one line: what does done mean?"
+            />
+            {rt.status === 'active' && (
+              <span className="text-[11px] text-muted-foreground">
+                The discussion is still active — it will be closed first
+                (the record is a snapshot of a finished conversation).
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="mt-2 flex flex-col gap-4">
           {hasPrior && (

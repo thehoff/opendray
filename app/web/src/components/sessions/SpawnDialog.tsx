@@ -96,6 +96,13 @@ export function SpawnDialog({
     }
   }, [open, providers, providerId])
 
+  // defaultCwd is only read by useState on first mount, but the dialog
+  // stays mounted across opens — deep links (?spawn=<cwd> from the
+  // project screen) update it later, so re-sync on open.
+  useEffect(() => {
+    if (open && defaultCwd) setCwd(defaultCwd)
+  }, [open, defaultCwd])
+
   const isClaude = providerId === 'claude'
   const { data: claudeAccounts, isLoading: claudeAccountsLoading } = useQuery({
     queryKey: ['claude-accounts'],

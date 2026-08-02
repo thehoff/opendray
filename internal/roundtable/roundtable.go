@@ -510,6 +510,31 @@ func (s *Store) Messages(ctx context.Context, roundTableID string, limit int) ([
 	return out, rows.Err()
 }
 
+// MessagesAll returns the COMPLETE thread in deterministic order — the
+// export renderer's source. Messages() silently caps at 500, which
+// would quietly truncate a long discussion's "full record" (council
+// finding); ordering ties broken by id so exports are reproducible.
+func (s *Store) MessagesAll(ctx context.Context, roundTableID string) ([]Message, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, round_table_id, role, seat_provider, seat_model, kind, content, mentions, created_at
+		  FROM round_table_messages
+		 WHERE round_table_id = $1
+		 ORDER BY created_at ASC, id ASC`, roundTableID)
+	if err != nil {
+		return nil, fmt.Errorf("roundtable: list all messages: %w", err)
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanRoundTable(row rowScanner) (RoundTable, error) {

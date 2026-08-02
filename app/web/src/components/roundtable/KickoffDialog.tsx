@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { FileBrowserDialog } from '@/components/sessions/FileBrowserDialog'
 import { getHomeDir } from '@/lib/fs'
 import {
+  fetchExportMarkdown,
   kickoffProject,
   listKickoffOptions,
   type RoundTable,
@@ -58,6 +59,15 @@ export function KickoffDialog({
   useEffect(() => {
     if (!open) return
     setFramingDoc(framingPrefill)
+    // No summary to prefill from → fall back to the full server-rendered
+    // export (the canonical renderer) so the framing is never empty.
+    if (!framingPrefill.trim()) {
+      fetchExportMarkdown(rt.id)
+        .then(({ content }) => {
+          setFramingDoc((cur) => (cur.trim() ? cur : content))
+        })
+        .catch(() => {})
+    }
     if (rt.cwd) {
       setParentDir(rt.cwd.replace(/\/[^/]+\/?$/, '') || rt.cwd)
     } else {

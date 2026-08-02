@@ -5,8 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/opendray/opendray-v2/internal/integration"
 )
 
 // Handlers exposes the Round Table REST surface — a cross-vendor AI group
@@ -59,6 +62,7 @@ func (h *Handlers) Mount(r chi.Router) {
 		r.Post("/{id}/plan/run", h.runStep)
 		r.Post("/{id}/handoff", h.handoff)
 		r.Post("/{id}/kickoff", h.kickoff)
+		r.Get("/{id}/export.md", h.exportMarkdown)
 		r.Post("/{id}/close", h.close)
 		r.Post("/{id}/reopen", h.reopen)
 		r.Delete("/{id}", h.remove)
@@ -346,6 +350,12 @@ func (h *Handlers) handoff(w http.ResponseWriter, r *http.Request) {
 	if !h.ready(w) {
 		return
 	}
+	// Council blocker fix: handing a discussion to a FULL-tool-access
+	// session (with caller-supplied args) and writing files into the
+	// repo are operator verbs — never available to integration keys.
+	if !requireOperator(w, r) {
+		return
+	}
 	var body struct {
 		Cwd       string   `json:"cwd"`
 		Provider  string   `json:"provider"`
@@ -353,12 +363,16 @@ func (h *Handlers) handoff(w http.ResponseWriter, r *http.Request) {
 		AccountID string   `json:"account_id"`
 		ForceNew  bool     `json:"force_new"`
 		Args      []string `json:"args"`
+		// Conclude mode (write_record): durable export + pointer seed.
+		WriteRecord bool   `json:"write_record"`
+		Objective   string `json:"objective"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	sid, err := h.svc.Handoff(r.Context(), chi.URLParam(r, "id"), body.Cwd, body.Provider, body.Model, body.AccountID, body.ForceNew, body.Args)
+	sid, record, err := h.svc.Handoff(r.Context(), chi.URLParam(r, "id"), body.Cwd, body.Provider, body.Model, body.AccountID, body.ForceNew, body.Args,
+		ConcludeOpts{WriteRecord: body.WriteRecord, Objective: body.Objective})
 	if errors.Is(err, ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -371,7 +385,52 @@ func (h *Handlers) handoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session_id": sid})
+	writeJSON(w, http.StatusOK, map[string]any{"session_id": sid, "record": record})
+}
+
+// requireOperator rejects integration-key principals on operator-only
+// verbs (session spawning, repo file writes). The RT group is mounted
+// dual-auth for chat surfaces; these two verbs must not inherit that.
+func requireOperator(w http.ResponseWriter, r *http.Request) bool {
+	// The dual-auth middleware attaches a principal for BOTH kinds —
+	// only reject the integration kind, not the admin operator.
+	if p, ok := integration.CurrentPrincipal(r.Context()); ok && p.Kind == integration.KindIntegration {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "operator only — integration keys cannot spawn sessions or write project files"})
+		return false
+	}
+	return true
+}
+
+// exportMarkdown serves the canonical rendered thread. Same renderer as
+// Handoff's write_record — the SPA Export / To-project / kickoff
+// prefill all consume this endpoint so the format cannot drift.
+func (h *Handlers) exportMarkdown(w http.ResponseWriter, r *http.Request) {
+	if !h.ready(w) {
+		return
+	}
+	if !requireOperator(w, r) {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	rt, err := h.store.Get(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	msgs, err := h.store.MessagesAll(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	filename, content := RenderExport(rt, msgs, time.Now())
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("X-Export-Filename", filename)
+	_, _ = w.Write([]byte(content))
 }
 
 func (h *Handlers) close(w http.ResponseWriter, r *http.Request) {

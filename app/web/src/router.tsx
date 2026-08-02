@@ -60,10 +60,13 @@ const sessionsRoute = createRoute({
   path: '/sessions',
   component: SessionsPage,
   // `open` deep-links a session to auto-select on arrival — used when
-  // escalating a Cortex discussion into a session. Without this the
-  // param is stripped and the new session never gets focused.
-  validateSearch: (search): { open?: string } =>
-    typeof search.open === 'string' ? { open: search.open } : {},
+  // escalating a Cortex discussion into a session. `spawn` deep-links
+  // the spawn dialog pre-filled with a project cwd (project screen's
+  // "New session"). Without validation the params are stripped.
+  validateSearch: (search): { open?: string; spawn?: string } => ({
+    ...(typeof search.open === 'string' ? { open: search.open } : {}),
+    ...(typeof search.spawn === 'string' ? { spawn: search.spawn } : {}),
+  }),
 })
 
 const providersRoute = createRoute({
@@ -248,6 +251,10 @@ const roundTableRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: '/round-tables',
   component: RoundTablePage,
+  // `open` deep-links a table to auto-select — used by the project
+  // screen's "Convene council" (creates the table, then navigates).
+  validateSearch: (search): { open?: string } =>
+    typeof search.open === 'string' ? { open: search.open } : {},
 })
 
 const routeTree = rootRoute.addChildren([

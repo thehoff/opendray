@@ -4,8 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 )
+
+// ConcludeOpts extends Handoff with the "conclude" behaviour: write the
+// full thread export into the project as a durable record and point the
+// spawned session at that FILE instead of pasting a condensed seed. The
+// record survives context compaction, is grep-able mid-task, reviewable
+// in git, and readable by any future session.
+type ConcludeOpts struct {
+	// WriteRecord turns conclude mode on.
+	WriteRecord bool
+	// Objective is the operator's one-line definition of done. Required
+	// in conclude mode — a discussion record holds three ideas and one
+	// decision; this line disambiguates which to act on.
+	Objective string
+}
 
 // LaunchSpec describes the real agent session to spawn when handing a
 // discussion off for execution. The executor runs with FULL tool access
@@ -60,31 +77,64 @@ var ErrHandoffUnavailable = errors.New("roundtable: handoff not configured")
 // with the operator-chosen executor (any available provider — it need not be
 // a discussion member; when it does match a seat its model/account are
 // inherited unless overridden).
-func (s *Service) Handoff(ctx context.Context, id, cwd, provider, model, accountID string, forceNew bool, args []string) (string, error) {
+func (s *Service) Handoff(ctx context.Context, id, cwd, provider, model, accountID string, forceNew bool, args []string, opts ConcludeOpts) (sessionID, record string, err error) {
 	if s.sessions == nil {
-		return "", ErrHandoffUnavailable
+		return "", "", ErrHandoffUnavailable
 	}
 	rt, err := s.store.Get(ctx, id)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+
+	// Conclude mode: the record is a snapshot, so the discussion must be
+	// closed first (no reply goroutines still appending), and the
+	// operator must say what "done" means.
+	if opts.WriteRecord {
+		if rt.Status != StatusClosed {
+			return "", "", errors.New("roundtable: close the discussion before concluding — the record is a snapshot of a finished conversation")
+		}
+		if strings.TrimSpace(opts.Objective) == "" {
+			return "", "", errors.New("roundtable: conclude needs an objective (one line: what does done mean?)")
+		}
+		if strings.TrimSpace(rt.Cwd) == "" && strings.TrimSpace(cwd) == "" {
+			return "", "", errors.New("roundtable: conclude needs a bound project (cwd)")
+		}
+	}
+
+	// In conclude mode the durable record is written BEFORE any session
+	// work — if everything after fails, the operator still has the file.
+	recordCwd := strings.TrimSpace(cwd)
+	if recordCwd == "" {
+		recordCwd = strings.TrimSpace(rt.Cwd)
+	}
+	if opts.WriteRecord {
+		record, err = s.writeRecord(ctx, rt, recordCwd)
+		if err != nil {
+			return "", "", err
+		}
 	}
 
 	// Continue in the prior execution session when it's still alive.
 	if !forceNew && strings.TrimSpace(rt.ResultingSessionID) != "" &&
 		s.sessions.Alive(ctx, rt.ResultingSessionID) {
-		seed, err := s.buildHandoffSeed(ctx, rt, true)
-		if err != nil {
-			return "", err
+		var seed string
+		if opts.WriteRecord {
+			seed = concludeSeed(record, opts.Objective)
+		} else {
+			seed, err = s.buildHandoffSeed(ctx, rt, true)
+			if err != nil {
+				return "", "", err
+			}
 		}
 		if err := s.sessions.Deliver(ctx, rt.ResultingSessionID, seed); err != nil {
-			return "", fmt.Errorf("roundtable: deliver to session: %w", err)
+			return "", "", fmt.Errorf("roundtable: deliver to session: %w", err)
 		}
 		_, _ = s.store.AppendMessage(ctx, Message{
 			RoundTableID: id, Role: RoleSystem,
-			Content: fmt.Sprintf("Continued in the existing session %s.", rt.ResultingSessionID),
+			Content: continueMessage(rt.ResultingSessionID, record, opts.Objective),
 		})
 		s.announce(id)
-		return rt.ResultingSessionID, nil
+		return rt.ResultingSessionID, record, nil
 	}
 
 	// New session — needs a project path and an executor.
@@ -93,11 +143,11 @@ func (s *Service) Handoff(ctx context.Context, id, cwd, provider, model, account
 		cwd = strings.TrimSpace(rt.Cwd)
 	}
 	if cwd == "" {
-		return "", errors.New("roundtable: a project path is required to execute")
+		return "", "", errors.New("roundtable: a project path is required to execute")
 	}
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
-		return "", errors.New("roundtable: pick an executor")
+		return "", "", errors.New("roundtable: pick an executor")
 	}
 	// Inherit the seat's model/account when the executor is one of the
 	// discussion's members and the caller didn't override them.
@@ -113,9 +163,14 @@ func (s *Service) Handoff(ctx context.Context, id, cwd, provider, model, account
 		}
 	}
 
-	seed, err := s.buildHandoffSeed(ctx, rt, false)
-	if err != nil {
-		return "", err
+	var seed string
+	if opts.WriteRecord {
+		seed = concludeSeed(record, opts.Objective)
+	} else {
+		seed, err = s.buildHandoffSeed(ctx, rt, false)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	name := "round table: " + firstNonEmpty(rt.Topic, "chat")
 	sid, err := s.sessions.Launch(ctx, LaunchSpec{
@@ -124,15 +179,80 @@ func (s *Service) Handoff(ctx context.Context, id, cwd, provider, model, account
 		Args: args,
 	})
 	if err != nil {
-		return "", fmt.Errorf("roundtable: launch session: %w", err)
+		return "", record, fmt.Errorf("roundtable: launch session: %w", err)
 	}
 	_ = s.store.SetResultingSession(ctx, id, sid)
+	sysMsg := fmt.Sprintf("Handed off to session %s in %s to implement the plan.", sid, cwd)
+	if opts.WriteRecord {
+		sysMsg = fmt.Sprintf("Concluded: full record at `%s`, working session %s spawned in %s. Objective: %s",
+			record, sid, cwd, opts.Objective)
+	}
 	_, _ = s.store.AppendMessage(ctx, Message{
 		RoundTableID: id, Role: RoleSystem,
-		Content: fmt.Sprintf("Handed off to session %s in %s to implement the plan.", sid, cwd),
+		Content: sysMsg,
 	})
 	s.announce(id)
-	return sid, nil
+	return sid, record, nil
+}
+
+// concludeSeed is the pointer prompt: the durable file is the payload.
+func concludeSeed(record, objective string) string {
+	return fmt.Sprintf(
+		"Read %s — the full round-table record for this task.\n\nObjective: %s\n\nWork in this repository; follow the record's conclusions unless the code contradicts them. Re-read the record if you lose context.",
+		record, objective)
+}
+
+func continueMessage(sid, record, objective string) string {
+	if record == "" {
+		return fmt.Sprintf("Continued in the existing session %s.", sid)
+	}
+	return fmt.Sprintf("Concluded: full record at `%s`, delivered to the existing session %s. Objective: %s", record, sid, objective)
+}
+
+// writeRecord renders the full thread and writes it atomically under
+// <cwd>/docs/roundtables/. Returns the cwd-relative path. The cwd is
+// symlink-resolved before joining so a hostile link inside the repo
+// can't redirect the write; O_EXCL makes collision handling atomic.
+func (s *Service) writeRecord(ctx context.Context, rt RoundTable, cwd string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", fmt.Errorf("roundtable: resolve project path: %w", err)
+	}
+	msgs, err := s.store.MessagesAll(ctx, rt.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(msgs) == 0 {
+		return "", errors.New("roundtable: nothing to record — the discussion is empty")
+	}
+	filename, content := RenderExport(rt, msgs, time.Now())
+	dir := filepath.Join(resolved, "docs", "roundtables")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("roundtable: cannot create %s: %w", dir, err)
+	}
+	base := strings.TrimSuffix(filename, ".md")
+	for i := 0; ; i++ {
+		name := filename
+		switch {
+		case i > 0 && i < 10:
+			name = fmt.Sprintf("%s-%d.md", base, i+1)
+		case i >= 10:
+			name = fmt.Sprintf("%s-%d.md", base, time.Now().Unix())
+		}
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) && i < 11 {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("roundtable: write record: %w", err)
+		}
+		_, werr := f.WriteString(content)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			return "", fmt.Errorf("roundtable: write record: %v %v", werr, cerr)
+		}
+		return filepath.Join("docs", "roundtables", name), nil
+	}
 }
 
 // buildHandoffSeed prefers the most recent summary (concise, decisive);

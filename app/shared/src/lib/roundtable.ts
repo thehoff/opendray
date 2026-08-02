@@ -4,6 +4,7 @@
 // mentioned member reads the whole thread and answers in character.
 // Wraps the /api/v1/round-tables/* endpoints via api<T>().
 import { api } from './api'
+import { useAuth } from '@/stores/auth'
 
 // Seat providers with a headless worker path (must match the backend's
 // worker.AgentWorker.buildCommand switch). A standalone gemini seat has no
@@ -340,15 +341,42 @@ export interface HandoffInput {
   // skip-permissions flag when the operator opts into YOLO mode (mirrors
   // normal session creation).
   args?: string[]
+  // Conclude mode: write the full thread export into the project
+  // (docs/roundtables/) and seed the session with a POINTER to that
+  // durable record instead of a condensed paste. Requires the table to
+  // be closed and a non-empty objective.
+  write_record?: boolean
+  objective?: string
 }
 export async function handoffRoundTable(
   id: string,
   input: HandoffInput,
-): Promise<{ session_id: string }> {
-  return api<{ session_id: string }>(`/api/v1/round-tables/${id}/handoff`, {
-    method: 'POST',
-    body: input,
+): Promise<{ session_id: string; record?: string }> {
+  return api<{ session_id: string; record?: string }>(
+    `/api/v1/round-tables/${id}/handoff`,
+    {
+      method: 'POST',
+      body: input,
+    },
+  )
+}
+
+// fetchExportMarkdown returns the server-rendered canonical export —
+// the ONLY renderer (client-side builders were deleted; see the Go
+// golden test). Returns content plus the server-suggested filename.
+export async function fetchExportMarkdown(
+  id: string,
+): Promise<{ filename: string; content: string }> {
+  const token = useAuth.getState().token
+  const res = await fetch(`/api/v1/round-tables/${id}/export.md`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   })
+  if (!res.ok) throw new Error(`export failed: HTTP ${res.status}`)
+  return {
+    filename:
+      res.headers.get('X-Export-Filename') ?? `round-table-${id}.md`,
+    content: await res.text(),
+  }
 }
 
 // POST close — keeps the thread but stops new messages.
