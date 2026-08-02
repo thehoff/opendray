@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -162,6 +165,86 @@ func (o *OverviewDrafter) buildFeedstock(ctx context.Context, cwd string) string
 			b.WriteString("\nFACTS:\n")
 			writeFactTitles(&b, ms)
 		}
+	}
+
+	// The repo's own design documents — README, docs/, ADRs, specs.
+	// Without these the overview reads as a tech-stack inventory: the
+	// scanner sees dependencies and the journal sees activity, but the
+	// INTENT of a project lives in the documents its author wrote.
+	if design := readDesignDocs(cwd); design != "" {
+		b.WriteString("\nDESIGN DOCUMENTS (from the repository — the project's own stated goals and design):\n")
+		b.WriteString(design)
+	}
+	return b.String()
+}
+
+// designDocBudget caps the per-project design-doc feedstock so a
+// doc-heavy repo can't blow out the draft prompt.
+const designDocBudget = 12_000
+
+// readDesignDocs pulls the intent-bearing markdown out of the repo:
+// README in full-ish, then the opening of each top-level docs/ file
+// (ADRs, specs, design notes). Errors are silently skipped — partial
+// feedstock beats none.
+func readDesignDocs(cwd string) string {
+	var b strings.Builder
+	remaining := designDocBudget
+
+	take := func(label, path string, cap int) {
+		if remaining <= 0 {
+			return
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		body := strings.TrimSpace(string(data))
+		if body == "" {
+			return
+		}
+		if cap > remaining {
+			cap = remaining
+		}
+		if len(body) > cap {
+			body = body[:cap] + "…"
+		}
+		fmt.Fprintf(&b, "\n--- %s ---\n%s\n", label, body)
+		remaining -= len(body)
+	}
+
+	for _, name := range []string{"README.md", "PROJECT-ALIGNMENT.md", "DESIGN.md", "ARCHITECTURE.md", "HANDOVER.md"} {
+		take(name, filepath.Join(cwd, name), 4000)
+	}
+
+	// docs/ tree: one level deep, markdown only, newest first so
+	// recent design thinking wins the budget.
+	type docFile struct {
+		rel string
+		mod int64
+	}
+	var files []docFile
+	for _, sub := range []string{"docs", filepath.Join("docs", "adr"), filepath.Join("docs", "roundtables")} {
+		entries, err := os.ReadDir(filepath.Join(cwd, sub))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, docFile{rel: filepath.Join(sub, e.Name()), mod: info.ModTime().Unix()})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod > files[j].mod })
+	for i, f := range files {
+		if i >= 12 || remaining <= 0 {
+			break
+		}
+		take(f.rel, filepath.Join(cwd, f.rel), 1500)
 	}
 	return b.String()
 }
