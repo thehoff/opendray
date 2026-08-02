@@ -4,6 +4,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
+  Download,
+  FolderDown,
   ListChecks,
   Loader2,
   Play,
@@ -16,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 
+import { makeDir, uploadFile } from '@/lib/fs' 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -31,6 +34,7 @@ import {
   postMessage,
   summarizeRoundTable,
   type Message,
+  type RoundTable,
   type SeatProvider,
 } from '@/lib/roundtable'
 
@@ -236,6 +240,38 @@ export function RoundTableDetail({
             <Sparkles className="size-3.5" />
             {t('web.roundTable.detail.summarize')}
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={messages.length === 0}
+            onClick={() => exportMarkdown(rt, messages)}
+            title="Download this discussion as a markdown file"
+          >
+            <Download className="size-3.5" />
+            Export
+          </Button>
+          {rt.cwd && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={messages.length === 0}
+              onClick={() => {
+                saveToProject(rt, messages)
+                  .then((rel) =>
+                    toast.success('Saved to project', { description: rel }),
+                  )
+                  .catch((e) =>
+                    toast.error('Save failed', {
+                      description: (e as Error).message,
+                    }),
+                  )
+              }}
+              title="Write the export into the project under docs/roundtables/"
+            >
+              <FolderDown className="size-3.5" />
+              To project
+            </Button>
+          )}
           {!closed ? (
             <Button
               variant="ghost"
@@ -399,6 +435,87 @@ export function RoundTableDetail({
       />
     </div>
   )
+}
+
+// buildMarkdown assembles the thread into a .md document mirroring the
+// chat display — message content is already markdown, so it goes in
+// verbatim under a speaker heading.
+function buildMarkdown(
+  rt: RoundTable,
+  messages: Message[],
+): { filename: string; content: string } {
+  const lines: string[] = []
+  lines.push(`# Round Table: ${rt.topic || 'Untitled'}`)
+  lines.push('')
+  lines.push(`- **Status:** ${rt.status}`)
+  if (rt.cwd) lines.push(`- **Project:** \`${rt.cwd}\``)
+  lines.push(
+    `- **Members:** ${rt.seats
+      .map(
+        (s) =>
+          s.provider +
+          (s.model ? ` (${s.model})` : '') +
+          (s.persona ? ` — ${s.persona}` : ''),
+      )
+      .join('; ')}`,
+  )
+  lines.push(`- **Exported:** ${new Date().toLocaleString()}`)
+  if (rt.framing) {
+    lines.push('', '## Framing', '', rt.framing.trim())
+  }
+  lines.push('', '---', '')
+  for (const m of messages) {
+    const when = new Date(m.created_at).toLocaleString()
+    const who =
+      m.role === 'operator'
+        ? 'Operator'
+        : m.role === 'system'
+          ? 'System'
+          : (m.seat_provider ?? 'member')
+    const tag = m.kind === 'summary' ? ' — Summary' : ''
+    lines.push(`### ${who}${tag} · ${when}`, '')
+    lines.push(m.content.trim(), '')
+  }
+  const slug =
+    (rt.topic || 'round-table')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'round-table'
+  return {
+    filename: `${slug}-${new Date().toISOString().slice(0, 10)}.md`,
+    content: lines.join('\n'),
+  }
+}
+
+function exportMarkdown(rt: RoundTable, messages: Message[]) {
+  const { filename, content } = buildMarkdown(rt, messages)
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+// saveToProject writes the same export into the round table's project
+// directory under docs/roundtables/ via the gateway fs API, so the
+// discussion lands next to the code it was about (and in git, if the
+// operator wants to commit it).
+async function saveToProject(rt: RoundTable, messages: Message[]) {
+  if (!rt.cwd) return
+  const { filename, content } = buildMarkdown(rt, messages)
+  // Idempotence: mkdir collisions are fine, only the upload must succeed.
+  await makeDir(rt.cwd, 'docs').catch(() => {})
+  await makeDir(`${rt.cwd}/docs`, 'roundtables').catch(() => {})
+  await uploadFile({
+    root: rt.cwd,
+    dir: `${rt.cwd}/docs/roundtables`,
+    relpath: filename,
+    file: new File([content], filename, { type: 'text/markdown' }),
+  })
+  return `docs/roundtables/${filename}`
 }
 
 function MessageBubble({ m }: { m: Message }) {
