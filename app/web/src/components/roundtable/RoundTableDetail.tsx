@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react'
 
+import { Markdown } from '@/components/Markdown'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -436,9 +437,7 @@ function MessageBubble({ m }: { m: Message }) {
             <Badge variant="accent">{t('web.roundTable.summary')}</Badge>
           )}
         </div>
-        <p className="whitespace-pre-wrap text-[13px] leading-relaxed">
-          {m.content}
-        </p>
+        <Markdown text={m.content} className="text-[13px]" />
       </div>
     </div>
   )
