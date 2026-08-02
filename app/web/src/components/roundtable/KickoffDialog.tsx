@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FolderOpen, Loader2, Rocket } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -9,7 +9,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FileBrowserDialog } from '@/components/sessions/FileBrowserDialog'
 import { getHomeDir } from '@/lib/fs'
-import { kickoffProject, type RoundTable } from '@/lib/roundtable'
+import {
+  kickoffProject,
+  listKickoffOptions,
+  type RoundTable,
+} from '@/lib/roundtable'
 
 interface Props {
   rt: RoundTable
@@ -37,8 +41,17 @@ export function KickoffDialog({
   const [parentDir, setParentDir] = useState('')
   const [name, setName] = useState('')
   const [framingDoc, setFramingDoc] = useState('')
-  const [runBootstrap, setRunBootstrap] = useState(true)
+  // Named scaffold option ('' = plain mkdir + git init). Options come
+  // from operator config; the UI only ever sees the names.
+  const [bootstrap, setBootstrap] = useState('')
   const [browserOpen, setBrowserOpen] = useState(false)
+
+  const optionsQuery = useQuery({
+    queryKey: ['round-table-kickoff-options'],
+    queryFn: listKickoffOptions,
+    enabled: open,
+    staleTime: 60_000,
+  })
 
   // Seed defaults per open: parent from the current project's parent
   // (or $HOME), framing from the prefill. Name stays operator-typed.
@@ -61,7 +74,7 @@ export function KickoffDialog({
         parent_dir: parentDir.trim(),
         name: name.trim(),
         framing_doc: framingDoc,
-        run_bootstrap: runBootstrap,
+        bootstrap,
       }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['round-table', rt.id] })
@@ -142,15 +155,27 @@ export function KickoffDialog({
             </span>
           </div>
 
-          <label className="flex items-center gap-2 text-[12px]">
-            <input
-              type="checkbox"
-              checked={runBootstrap}
-              onChange={(e) => setRunBootstrap(e.target.checked)}
-            />
-            Run the configured bootstrap command (falls back to mkdir +
-            git init when none is configured)
-          </label>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="ko-bootstrap">Project scaffold</Label>
+            <select
+              id="ko-bootstrap"
+              value={bootstrap}
+              onChange={(e) => setBootstrap(e.target.value)}
+              className="h-8 rounded-md border border-border bg-background px-2 text-[12px]"
+            >
+              <option value="">None — mkdir + git init</option>
+              {(optionsQuery.data ?? []).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-muted-foreground">
+              Named scaffold commands are configured on the gateway
+              ([[roundtable.bootstrap]] in config.toml); the browser only
+              picks by name.
+            </span>
+          </div>
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={onClose}>

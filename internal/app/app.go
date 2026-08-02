@@ -1243,7 +1243,11 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 		})
 	}
 	roundTableHandlers := roundtable.NewHandlers(roundTableStore, roundTableSvc, log)
-	roundTableHandlers.SetBootstrapCommand(cfg.Roundtable.ProjectBootstrapCommand)
+	rtBootstrap := make([]roundtable.BootstrapOption, 0, len(cfg.Roundtable.Bootstrap))
+	for _, b := range cfg.Roundtable.Bootstrap {
+		rtBootstrap = append(rtBootstrap, roundtable.BootstrapOption{Name: b.Name, Command: b.Command})
+	}
+	roundTableHandlers.SetBootstrapOptions(rtBootstrap)
 	// ─── END ROUND TABLE ────────────────────────────────────────
 	// Inject the cross-agent goal+plan+journal banner into every
 	// spawned session's system prompt. Composed alongside the

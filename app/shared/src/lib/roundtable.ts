@@ -236,7 +236,15 @@ export interface KickoffInput {
   parent_dir: string
   name: string
   framing_doc: string
-  run_bootstrap: boolean
+  // Named scaffold option from listKickoffOptions; '' = mkdir + git init.
+  bootstrap: string
+}
+
+export async function listKickoffOptions(): Promise<string[]> {
+  const res = await api<{ options: string[] }>(
+    '/api/v1/round-tables/kickoff-options',
+  )
+  return res.options
 }
 
 export interface KickoffResult {

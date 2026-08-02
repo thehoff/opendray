@@ -31,13 +31,21 @@ var projectNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 // command must not wedge the handler forever (see the keychain lesson).
 const bootstrapTimeout = 5 * time.Minute
 
+// BootstrapOption is one named scaffold command offered by the kickoff
+// wizard. Names are shown in the UI; commands never leave the gateway.
+type BootstrapOption struct {
+	Name    string
+	Command string
+}
+
 type kickoffRequest struct {
 	ParentDir  string `json:"parent_dir"`
 	Name       string `json:"name"`
 	FramingDoc string `json:"framing_doc"`
-	// RunBootstrap opts into the configured project_bootstrap_command.
-	// Ignored (built-in mkdir + git init) when none is configured.
-	RunBootstrap bool `json:"run_bootstrap"`
+	// Bootstrap selects a configured scaffold option BY NAME. Empty =
+	// the built-in mkdir + git init. Unknown names are an error, not a
+	// silent fallback.
+	Bootstrap string `json:"bootstrap"`
 }
 
 type kickoffResponse struct {
@@ -47,10 +55,28 @@ type kickoffResponse struct {
 	KickoffDoc      string `json:"kickoff_doc"`
 }
 
-// SetBootstrapCommand wires the operator-configured kickoff command
-// (config [roundtable].project_bootstrap_command). Empty = built-in.
-func (h *Handlers) SetBootstrapCommand(cmd string) {
-	h.bootstrapCmd = strings.TrimSpace(cmd)
+// SetBootstrapOptions wires the operator-configured scaffold options
+// (config [[roundtable.bootstrap]]). Empty list = built-in only.
+func (h *Handlers) SetBootstrapOptions(opts []BootstrapOption) {
+	out := opts[:0]
+	for _, o := range opts {
+		o.Name = strings.TrimSpace(o.Name)
+		o.Command = strings.TrimSpace(o.Command)
+		if o.Name != "" && o.Command != "" {
+			out = append(out, o)
+		}
+	}
+	h.bootstrapOpts = out
+}
+
+// kickoffOptions lists the scaffold option names for the wizard
+// dropdown. Commands are deliberately not exposed.
+func (h *Handlers) kickoffOptions(w http.ResponseWriter, _ *http.Request) {
+	names := make([]string, 0, len(h.bootstrapOpts))
+	for _, o := range h.bootstrapOpts {
+		names = append(names, o.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"options": names})
 }
 
 func (h *Handlers) kickoff(w http.ResponseWriter, r *http.Request) {
@@ -95,8 +121,23 @@ func (h *Handlers) kickoff(w http.ResponseWriter, r *http.Request) {
 
 	resp := kickoffResponse{Cwd: dir}
 
-	if h.bootstrapCmd != "" && body.RunBootstrap {
-		out, err := runBootstrap(r.Context(), h.bootstrapCmd, name, dir, parent)
+	var bootstrapCmd string
+	if sel := strings.TrimSpace(body.Bootstrap); sel != "" {
+		for _, o := range h.bootstrapOpts {
+			if o.Name == sel {
+				bootstrapCmd = o.Command
+				break
+			}
+		}
+		if bootstrapCmd == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": fmt.Sprintf("unknown bootstrap option %q", sel)})
+			return
+		}
+	}
+
+	if bootstrapCmd != "" {
+		out, err := runBootstrap(r.Context(), bootstrapCmd, name, dir, parent)
 		resp.BootstrapUsed = true
 		resp.BootstrapOutput = out
 		if err != nil {

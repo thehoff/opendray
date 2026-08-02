@@ -37,13 +37,23 @@ type Config struct {
 
 // RoundtableConfig tunes the Round Table feature.
 type RoundtableConfig struct {
-	// ProjectBootstrapCommand, when set, runs at "kick off project"
-	// instead of the built-in mkdir + `git init -b main`. Placeholders
-	// {name}, {dir}, {parent} are substituted (shell-quoted) — e.g.
-	// `localrepo bootstrap {name}` to route project creation through
-	// the operator's own scaffolding tool. The command is operator
-	// config, never request data.
-	ProjectBootstrapCommand string `toml:"project_bootstrap_command" json:"project_bootstrap_command"`
+	// Bootstrap lists the named project-scaffold commands offered by
+	// the "kick off project" wizard. The wizard shows the NAMES in a
+	// dropdown (default: none — plain mkdir + `git init -b main`);
+	// the commands themselves live only here, operator-owned on disk,
+	// never editable from the browser. Placeholders {name}, {dir},
+	// {parent} are substituted shell-quoted.
+	//
+	//	[[roundtable.bootstrap]]
+	//	  name    = "askew standard"
+	//	  command = "localrepo bootstrap {name}"
+	Bootstrap []RoundtableBootstrap `toml:"bootstrap" json:"bootstrap"`
+}
+
+// RoundtableBootstrap is one named scaffold option.
+type RoundtableBootstrap struct {
+	Name    string `toml:"name" json:"name"`
+	Command string `toml:"command" json:"command"`
 }
 
 // ProvidersConfig groups the on-disk locations where each external
@@ -619,7 +629,9 @@ func applyEnv(cfg *Config) {
 		cfg.Knowledge.Enabled = true
 	}
 	if v := os.Getenv("OPENDRAY_ROUNDTABLE_BOOTSTRAP_COMMAND"); v != "" {
-		cfg.Roundtable.ProjectBootstrapCommand = v
+		// Env convenience: a single unnamed option.
+		cfg.Roundtable.Bootstrap = append(cfg.Roundtable.Bootstrap,
+			RoundtableBootstrap{Name: "default", Command: v})
 	}
 	if v := os.Getenv("OPENDRAY_DBTOOL_ENABLED"); v != "" {
 		b := v == "1" || v == "true"

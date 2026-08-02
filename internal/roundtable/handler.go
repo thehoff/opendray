@@ -26,10 +26,10 @@ type Handlers struct {
 	store *Store
 	svc   *Service
 	log   *slog.Logger
-	// bootstrapCmd is the operator-configured "kick off project"
-	// command ([roundtable].project_bootstrap_command); empty = the
+	// bootstrapOpts are the operator-configured "kick off project"
+	// scaffold options ([[roundtable.bootstrap]]); empty = only the
 	// built-in mkdir + git init path.
-	bootstrapCmd string
+	bootstrapOpts []BootstrapOption
 }
 
 // NewHandlers wires the surface. store + svc required.
@@ -48,6 +48,7 @@ func (h *Handlers) Mount(r chi.Router) {
 		// Literal /models must be registered before /{id} so chi routes it
 		// to the model catalog, not the get-by-id handler.
 		r.Get("/models", h.models)
+		r.Get("/kickoff-options", h.kickoffOptions)
 		r.Get("/{id}", h.get)
 		r.Patch("/{id}", h.update)
 		r.Post("/{id}/messages", h.postMessage)
