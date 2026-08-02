@@ -34,11 +34,10 @@ func vendorLabel(provider string) string {
 // tools are attached this turn, which flips the tool-use instruction from
 // "don't" to "ground your claims with them".
 func chatSystemPrompt(rt RoundTable, self Seat, hasMemoryTools bool) string {
-	selfProvider := self.Provider
 	var others []string
 	for _, seat := range rt.Seats {
-		if seat.Provider != selfProvider {
-			others = append(others, fmt.Sprintf("@%s (%s)", seat.Provider, vendorLabel(seat.Provider)))
+		if seat.Identity() != self.Identity() {
+			others = append(others, fmt.Sprintf("@%s (%s)", seat.Identity(), vendorLabel(seat.Provider)))
 		}
 	}
 	otherList := "none"
@@ -47,8 +46,8 @@ func chatSystemPrompt(rt RoundTable, self Seat, hasMemoryTools bool) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are %q, the %s model, one member of a multi-model group chat. ",
-		selfProvider, vendorLabel(selfProvider))
+	fmt.Fprintf(&b, "You are %q, a member of a multi-model group chat (you run on the %s model). ",
+		self.Identity(), vendorLabel(self.Provider))
 	fmt.Fprintf(&b, "The other members are: %s. There is also a human Operator who runs the chat.\n\n", otherList)
 	if fr := strings.TrimSpace(rt.Framing); fr != "" {
 		// Table-level framing: the shared setup everyone works under — the
@@ -107,7 +106,7 @@ Be faithful to what was actually said; note real disagreement rather than paperi
 func planSystemPrompt(rt RoundTable) string {
 	var members []string
 	for _, seat := range rt.Seats {
-		line := fmt.Sprintf("- %s (%s)", seat.Provider, vendorLabel(seat.Provider))
+		line := fmt.Sprintf("- %s (%s)", seat.Identity(), vendorLabel(seat.Provider))
 		if seat.Persona != "" {
 			line += ": " + seat.Persona
 		}
@@ -124,8 +123,8 @@ func planSystemPrompt(rt RoundTable) string {
 	}
 	b.WriteString("Break the agreed work into a short ordered list of steps. Assign each step to the ONE member whose strength best fits it (e.g. code → the coder, UI/visual design → the design member, review → the reviewer). Order them so each step builds on the previous one (write before review, design assets before wiring them in).\n\n")
 	b.WriteString("Reply with ONLY a JSON array, no prose, in this exact shape:\n")
-	b.WriteString("[{\"assignee\": \"<member provider id>\", \"task\": \"<what they should do, one or two sentences>\"}]\n")
-	b.WriteString("Use only the member provider ids listed above for \"assignee\". Keep it to the steps that are actually needed.")
+	b.WriteString("[{\"assignee\": \"<member id>\", \"task\": \"<what they should do, one or two sentences>\"}]\n")
+	b.WriteString("Use only the member ids listed above for \"assignee\". Keep it to the steps that are actually needed.")
 	return b.String()
 }
 

@@ -128,16 +128,16 @@ func (s *Service) runReplies(id string, providers []string) {
 		s.log.Error("roundtable replies: load failed", "id", id, "err", err)
 		return
 	}
-	seatByProvider := map[string]Seat{}
+	seatByIdentity := map[string]Seat{}
 	for _, seat := range rt.Seats {
-		seatByProvider[seat.Provider] = seat
+		seatByIdentity[seat.Identity()] = seat
 	}
 
 	current := providers
 	for round := 0; len(current) > 0; round++ {
 		var next []string
 		for _, provider := range current {
-			seat, ok := seatByProvider[provider]
+			seat, ok := seatByIdentity[provider]
 			if !ok {
 				continue
 			}
@@ -149,7 +149,7 @@ func (s *Service) runReplies(id string, providers []string) {
 				s.log.Error("roundtable replies: reload failed", "id", id, "err", err)
 				return
 			}
-			user, err := s.buildTranscript(ctx, rt, seat.Provider)
+			user, err := s.buildTranscript(ctx, rt, seat.Identity())
 			if err != nil {
 				s.memberFailed(ctx, id, seat, err)
 				continue
@@ -170,13 +170,13 @@ func (s *Service) runReplies(id string, providers []string) {
 			mentions := parseMentions(reply, rt.Seats)
 			if _, err := s.store.AppendMessage(ctx, Message{
 				RoundTableID: id, Role: RoleSeat, SeatProvider: seat.Provider,
-				SeatModel: seat.Model, Content: reply, Mentions: mentions,
+				SeatModel: seat.Model, SeatName: seat.Name, Content: reply, Mentions: mentions,
 			}); err != nil {
 				s.log.Warn("roundtable: append reply failed", "id", id, "provider", provider, "err", err)
 				continue
 			}
 			s.announce(id)
-			next = nextRoundMentions(next, mentions, seat.Provider)
+			next = nextRoundMentions(next, mentions, seat.Identity())
 		}
 		if len(next) > 0 && round >= maxAutoRounds {
 			// Cap reached but members still want to talk. Post a paused note and
@@ -218,7 +218,7 @@ func (s *Service) Continue(ctx context.Context, id string) error {
 		// Nothing pending — give everyone another turn.
 		seeds = make([]string, len(rt.Seats))
 		for i, seat := range rt.Seats {
-			seeds[i] = seat.Provider
+			seeds[i] = seat.Identity()
 		}
 	}
 	go s.runReplies(id, seeds)
@@ -231,7 +231,7 @@ func (s *Service) Continue(ctx context.Context, id string) error {
 func pendingSpeakers(msgs []Message, seats []Seat) []string {
 	seated := make(map[string]bool, len(seats))
 	for _, s := range seats {
-		seated[s.Provider] = true
+		seated[s.Identity()] = true
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
@@ -286,7 +286,7 @@ func (s *Service) Summarize(ctx context.Context, id, provider string) error {
 	var chosen Seat
 	found := false
 	for _, seat := range rt.Seats {
-		if provider == "" || seat.Provider == provider {
+		if provider == "" || seat.Identity() == strings.ToLower(provider) || seat.Provider == provider {
 			chosen = seat
 			found = true
 			break
@@ -307,7 +307,7 @@ func (s *Service) runSummary(id string, seat Seat) {
 		s.log.Error("roundtable summary: load failed", "id", id, "err", err)
 		return
 	}
-	user, err := s.buildTranscript(ctx, rt, seat.Provider)
+	user, err := s.buildTranscript(ctx, rt, seat.Identity())
 	if err != nil {
 		s.memberFailed(ctx, id, seat, err)
 		return
@@ -319,7 +319,7 @@ func (s *Service) runSummary(id string, seat Seat) {
 	}
 	if _, err := s.store.AppendMessage(ctx, Message{
 		RoundTableID: id, Role: RoleSeat, SeatProvider: seat.Provider,
-		SeatModel: seat.Model, Kind: KindSummary, Content: strings.TrimSpace(resp),
+		SeatModel: seat.Model, SeatName: seat.Name, Kind: KindSummary, Content: strings.TrimSpace(resp),
 	}); err != nil {
 		s.log.Warn("roundtable: append summary failed", "id", id, "err", err)
 		return
@@ -360,10 +360,10 @@ func (s *Service) invokeSeat(ctx context.Context, seat Seat, system, user string
 }
 
 func (s *Service) memberFailed(ctx context.Context, id string, seat Seat, err error) {
-	s.log.Warn("roundtable member failed", "id", id, "provider", seat.Provider, "err", err)
+	s.log.Warn("roundtable member failed", "id", id, "member", seat.Identity(), "err", err)
 	_, _ = s.store.AppendMessage(ctx, Message{
-		RoundTableID: id, Role: RoleSystem, SeatProvider: seat.Provider,
-		Content: fmt.Sprintf("%s could not reply: %v", seat.Provider, err),
+		RoundTableID: id, Role: RoleSystem, SeatProvider: seat.Provider, SeatName: seat.Name,
+		Content: fmt.Sprintf("%s could not reply: %v", seat.Identity(), err),
 	})
 	s.announce(id)
 }
@@ -434,16 +434,20 @@ func deriveTitle(content string) string {
 	return line
 }
 
-func speakerLabel(m Message, selfProvider string) string {
+func speakerLabel(m Message, selfIdentity string) string {
 	switch m.Role {
 	case RoleOperator:
 		return "Operator"
 	case RoleSystem:
 		return "System"
 	default:
-		if m.SeatProvider == selfProvider {
-			return m.SeatProvider + " (you)"
+		who := m.SeatName
+		if who == "" {
+			who = m.SeatProvider
 		}
-		return m.SeatProvider
+		if strings.EqualFold(who, selfIdentity) {
+			return who + " (you)"
+		}
+		return who
 	}
 }

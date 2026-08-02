@@ -30,7 +30,7 @@ func (s *Service) DraftPlan(ctx context.Context, id, provider string) error {
 	if provider != "" {
 		found := false
 		for _, seat := range rt.Seats {
-			if seat.Provider == provider {
+			if seat.Identity() == strings.ToLower(provider) || seat.Provider == provider {
 				drafter, found = seat, true
 				break
 			}
@@ -110,8 +110,12 @@ func (s *Service) RunStep(ctx context.Context, id string, index int, cwd, accoun
 		accountID = step.AccountID
 	}
 	model := step.Model
+	// Assignee is a seat IDENTITY (name or provider). Resolve it to a
+	// seat: execution needs the seat's provider; the identity is display.
+	execProvider := step.Assignee
 	for _, seat := range rt.Seats {
-		if seat.Provider == step.Assignee {
+		if seat.Identity() == strings.ToLower(step.Assignee) || seat.Provider == step.Assignee {
+			execProvider = seat.Provider
 			if model == "" {
 				model = seat.Model
 			}
@@ -127,7 +131,7 @@ func (s *Service) RunStep(ctx context.Context, id string, index int, cwd, accoun
 		firstNonEmpty(rt.Topic, "chat"), index+1, step.Assignee)
 	sid, err := s.sessions.Launch(ctx, LaunchSpec{
 		Cwd: cwd, Name: name, SeedPrompt: seed,
-		ProviderID: step.Assignee, Model: model, AccountID: accountID, Args: args,
+		ProviderID: execProvider, Model: model, AccountID: accountID, Args: args,
 	})
 	if err != nil {
 		return "", fmt.Errorf("roundtable: launch step session: %w", err)
@@ -227,9 +231,13 @@ func parsePlan(reply string, seats []Seat) []PlanStep {
 	if err := json.Unmarshal([]byte(raw), &items); err != nil {
 		return nil
 	}
-	seatByProvider := map[string]Seat{}
+	seatByIdentity := map[string]Seat{}
 	for _, s := range seats {
-		seatByProvider[s.Provider] = s
+		seatByIdentity[s.Identity()] = s
+		// Bare provider stays an alias while it's unambiguous.
+		if _, taken := seatByIdentity[s.Provider]; !taken {
+			seatByIdentity[s.Provider] = s
+		}
 	}
 	var out []PlanStep
 	for _, it := range items {
@@ -237,13 +245,13 @@ func parsePlan(reply string, seats []Seat) []PlanStep {
 		if task == "" {
 			continue
 		}
-		assignee := strings.TrimSpace(it.Assignee)
-		seat, ok := seatByProvider[assignee]
+		assignee := strings.ToLower(strings.TrimSpace(it.Assignee))
+		seat, ok := seatByIdentity[assignee]
 		if !ok {
 			seat = seats[0] // near-miss → hand to the first member
 		}
 		out = append(out, PlanStep{
-			Assignee: seat.Provider, Model: seat.Model, AccountID: seat.AccountID,
+			Assignee: seat.Identity(), Model: seat.Model, AccountID: seat.AccountID,
 			Task: task, Status: StepPending,
 		})
 	}

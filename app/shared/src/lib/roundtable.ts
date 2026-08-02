@@ -73,6 +73,10 @@ export interface Seat {
   provider: SeatProvider
   model?: string
   account_id?: string
+  // Display identity ("melanie"). Optional — defaults to the provider.
+  // Naming seats allows SEVERAL members on the SAME provider (a council
+  // of personas all backed by claude); mentions address @<name>.
+  name?: string
   // Optional per-seat role / system instruction layered on top of the
   // vendor's own voice (e.g. "you are the security reviewer").
   persona?: string
@@ -116,6 +120,9 @@ export interface Message {
   role: MessageRole
   seat_provider?: string
   seat_model?: string
+  // Display identity of the speaking seat (named councils); empty for
+  // classic provider-identified seats.
+  seat_name?: string
   kind: MessageKind
   content: string
   mentions?: string[]

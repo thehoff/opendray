@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,8 +24,8 @@ import {
 } from '@/lib/roundtable'
 import { listClaudeAccounts } from '@/lib/claudeAccounts'
 import { listAntigravityAccounts } from '@/lib/antigravityAccounts'
-import { SeatPicker } from './SeatPicker'
-import { useAutoPickAccounts, type AccountOption } from './seatPickerHelpers'
+import { SeatPicker, emptySeat, type SeatDraft } from './SeatPicker'
+import { type AccountOption } from './seatPickerHelpers'
 
 interface Props {
   open: boolean
@@ -38,27 +38,19 @@ interface Props {
 // grok needs the CLI installed + `grok login` on the gateway host, and
 // opencode needs its own provider auth, so defaulting them on would create
 // failing seats before they're configured.
-const DEFAULT_SEATS: SeatProvider[] = ['claude', 'codex', 'antigravity']
+const DEFAULT_SEATS: SeatDraft[] = [
+  emptySeat('claude'),
+  { ...emptySeat('codex'), model: SEAT_MODEL_DEFAULT.codex ?? '' },
+  emptySeat('antigravity'),
+]
 
 export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const [seats, setSeats] = useState<SeatProvider[]>(DEFAULT_SEATS)
-  // Per-seat model selection ("" = CLI default). Pre-seeded with sensible
-  // defaults (e.g. codex → gpt-5.4-mini) so nothing has to be typed.
-  const [models, setModels] = useState<Partial<Record<SeatProvider, string>>>(
-    () => ({ ...SEAT_MODEL_DEFAULT }),
-  )
-  // Per-seat account pin ("" = CLI default). Only claude / antigravity seats
-  // use it (SEAT_SUPPORTS_ACCOUNT).
-  const [seatAccounts, setSeatAccounts] = useState<
-    Partial<Record<SeatProvider, string>>
-  >({})
-  // Per-seat persona / role (optional). Gives each member a distinct lens on
-  // top of its vendor voice.
-  const [personas, setPersonas] = useState<Partial<Record<SeatProvider, string>>>(
-    {},
-  )
+  // Member rows — provider + optional display NAME (multiple rows may
+  // share a provider when named: the council-of-personas case) + model /
+  // account / persona.
+  const [rows, setRows] = useState<SeatDraft[]>(DEFAULT_SEATS)
   const [cwd, setCwd] = useState('')
   const [framing, setFraming] = useState('')
   const [browserOpen, setBrowserOpen] = useState(false)
@@ -74,26 +66,32 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
 
   const applyProfile = (p: RoundTableProfile) => {
     setProfileId(p.id)
-    const provs = p.seats
-      .map((s) => s.provider)
-      .filter((x): x is SeatProvider =>
-        (SEAT_PROVIDERS as readonly string[]).includes(x),
-      )
-    setSeats(provs)
-    const nextModels: Partial<Record<SeatProvider, string>> = {}
-    const nextPersonas: Partial<Record<SeatProvider, string>> = {}
-    const nextAccounts: Partial<Record<SeatProvider, string>> = {}
-    for (const s of p.seats) {
-      const prov = s.provider as SeatProvider
-      if (s.model) nextModels[prov] = s.model
-      if (s.persona) nextPersonas[prov] = s.persona
-      if (s.account_id) nextAccounts[prov] = s.account_id
-    }
-    setModels(nextModels)
-    setPersonas(nextPersonas)
-    setSeatAccounts(nextAccounts)
+    setRows(
+      p.seats
+        .filter((s): s is typeof s & { provider: SeatProvider } =>
+          (SEAT_PROVIDERS as readonly string[]).includes(s.provider),
+        )
+        .map((s) => ({
+          provider: s.provider,
+          name: s.name ?? '',
+          model: s.model ?? '',
+          account_id: s.account_id ?? '',
+          persona: s.persona ?? '',
+        })),
+    )
     setFraming(p.framing ?? '')
   }
+
+  const rowsToSeats = () =>
+    rows.map((r) => ({
+      provider: r.provider,
+      name: r.name.trim() || undefined,
+      model: r.model.trim() || undefined,
+      account_id: SEAT_SUPPORTS_ACCOUNT.has(r.provider)
+        ? r.account_id.trim() || undefined
+        : undefined,
+      persona: r.persona.trim() || undefined,
+    }))
 
   const saveProfile = useMutation({
     mutationFn: () => {
@@ -102,14 +100,7 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
       return createRoundTableProfile({
         name: name.trim(),
         framing: framing.trim() || undefined,
-        seats: seats.map((provider) => ({
-          provider,
-          model: models[provider]?.trim() || undefined,
-          account_id: SEAT_SUPPORTS_ACCOUNT.has(provider)
-            ? seatAccounts[provider]?.trim() || undefined
-            : undefined,
-          persona: personas[provider]?.trim() || undefined,
-        })),
+        seats: rowsToSeats(),
       })
     },
     onSuccess: (p) => {
@@ -167,28 +158,28 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
       }))
   }
 
-  // Auto-pick a concrete account for seated claude/antigravity providers with
-  // 2+ accounts (shared with the members editor).
-  useAutoPickAccounts(open, seats, accountsFor, setSeatAccounts, [
-    open,
-    seats,
-    claudeAccountsQuery.data,
-    agyAccountsQuery.data,
-  ])
+  // Auto-pick a concrete account for rows on multi-account providers
+  // (2+ accounts → "default" is ambiguous, force a concrete choice).
+  useEffect(() => {
+    if (!open) return
+    setRows((cur) =>
+      cur.map((r) => {
+        if (r.account_id || !SEAT_SUPPORTS_ACCOUNT.has(r.provider)) return r
+        const accts = accountsFor(r.provider)
+        if (accts.length >= 2) {
+          return { ...r, account_id: accts[0].id }
+        }
+        return r
+      }),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, claudeAccountsQuery.data, agyAccountsQuery.data])
 
   const reset = () => {
-    setSeats(DEFAULT_SEATS)
-    setModels({ ...SEAT_MODEL_DEFAULT })
-    setSeatAccounts({})
-    setPersonas({})
+    setRows(DEFAULT_SEATS)
     setCwd('')
     setFraming('')
   }
-
-  const toggleSeat = (p: SeatProvider) =>
-    setSeats((cur) =>
-      cur.includes(p) ? cur.filter((s) => s !== p) : [...cur, p],
-    )
 
   const create = useMutation({
     mutationFn: () =>
@@ -196,14 +187,7 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
         // No topic — the chat names itself from the first message.
         cwd: cwd.trim() || undefined,
         framing: framing.trim() || undefined,
-        seats: seats.map((provider) => ({
-          provider,
-          model: models[provider]?.trim() || undefined,
-          account_id: SEAT_SUPPORTS_ACCOUNT.has(provider)
-            ? seatAccounts[provider]?.trim() || undefined
-            : undefined,
-          persona: personas[provider]?.trim() || undefined,
-        })),
+        seats: rowsToSeats(),
       }),
     onSuccess: (rt) => {
       qc.invalidateQueries({ queryKey: ['round-tables'] })
@@ -213,7 +197,7 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const canSubmit = seats.length >= 1
+  const canSubmit = rows.length >= 1
 
   return (
     <Dialog
@@ -260,7 +244,7 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
                 variant="ghost"
                 size="sm"
                 title="Save the current configuration as a profile"
-                disabled={seats.length === 0 || saveProfile.isPending}
+                disabled={rows.length === 0 || saveProfile.isPending}
                 onClick={() => saveProfile.mutate()}
               >
                 <BookmarkPlus className="size-3.5" />
@@ -287,20 +271,10 @@ export function CreateRoundTableDialog({ open, onClose, onCreated }: Props) {
           <div className="flex flex-col gap-1.5">
             <Label>{t('web.roundTable.dialog.seats')}</Label>
             <SeatPicker
-              seats={seats}
-              models={models}
-              seatAccounts={seatAccounts}
-              personas={personas}
+              rows={rows}
+              onChange={setRows}
               modelOptions={modelsQuery.data ?? {}}
               accountsFor={accountsFor}
-              onToggle={toggleSeat}
-              onModel={(p, v) => setModels((cur) => ({ ...cur, [p]: v }))}
-              onAccount={(p, v) =>
-                setSeatAccounts((cur) => ({ ...cur, [p]: v }))
-              }
-              onPersona={(p, v) =>
-                setPersonas((cur) => ({ ...cur, [p]: v }))
-              }
             />
             <span className="text-[11px] text-muted-foreground">
               {t('web.roundTable.dialog.seatsHint')}

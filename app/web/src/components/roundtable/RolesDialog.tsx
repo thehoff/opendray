@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -9,7 +9,6 @@ import { Label } from '@/components/ui/label'
 import {
   listSeatModels,
   updateRoundTable,
-  SEAT_MODEL_DEFAULT,
   SEAT_SUPPORTS_ACCOUNT,
   type RoundTable,
   type Seat,
@@ -17,8 +16,8 @@ import {
 } from '@/lib/roundtable'
 import { listClaudeAccounts } from '@/lib/claudeAccounts'
 import { listAntigravityAccounts } from '@/lib/antigravityAccounts'
-import { SeatPicker } from './SeatPicker'
-import { useAutoPickAccounts, type AccountOption } from './seatPickerHelpers'
+import { SeatPicker, type SeatDraft } from './SeatPicker'
+import { type AccountOption } from './seatPickerHelpers'
 
 // Live members + roles editor — add or remove members, reassign each seat's
 // model/account/persona and the shared framing directive on an ACTIVE round
@@ -35,20 +34,15 @@ export function RolesDialog({ rt, open, onClose }: Props) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [framing, setFraming] = useState(rt.framing ?? '')
-  // Seed the editable state from the table's current seats.
-  const [seats, setSeats] = useState<SeatProvider[]>(() =>
-    rt.seats.map((s) => s.provider),
-  )
-  const [models, setModels] = useState<Partial<Record<SeatProvider, string>>>(
-    () => Object.fromEntries(rt.seats.map((s) => [s.provider, s.model ?? ''])),
-  )
-  const [seatAccounts, setSeatAccounts] = useState<
-    Partial<Record<SeatProvider, string>>
-  >(() =>
-    Object.fromEntries(rt.seats.map((s) => [s.provider, s.account_id ?? ''])),
-  )
-  const [personas, setPersonas] = useState<Partial<Record<SeatProvider, string>>>(
-    () => Object.fromEntries(rt.seats.map((s) => [s.provider, s.persona ?? ''])),
+  // Seed editable member rows from the table's current seats.
+  const [rows, setRows] = useState<SeatDraft[]>(() =>
+    rt.seats.map((s) => ({
+      provider: s.provider,
+      name: s.name ?? '',
+      model: s.model ?? '',
+      account_id: s.account_id ?? '',
+      persona: s.persona ?? '',
+    })),
   )
 
   const modelsQuery = useQuery({
@@ -83,35 +77,31 @@ export function RolesDialog({ rt, open, onClose }: Props) {
       }))
   }
 
-  // Auto-pick a concrete account for a newly-added claude/antigravity seat
-  // with 2+ accounts (shared with the create dialog).
-  useAutoPickAccounts(open, seats, accountsFor, setSeatAccounts, [
-    open,
-    seats,
-    claudeAccountsQuery.data,
-    agyAccountsQuery.data,
-  ])
-
-  // Toggling a member on pre-seeds its default model (e.g. codex → gpt-5.4-mini)
-  // the first time, matching the create dialog.
-  const toggleSeat = (p: SeatProvider) =>
-    setSeats((cur) => {
-      if (cur.includes(p)) return cur.filter((s) => s !== p)
-      setModels((m) => (p in m ? m : { ...m, [p]: SEAT_MODEL_DEFAULT[p] ?? '' }))
-      return [...cur, p]
-    })
+  // Auto-pick a concrete account for rows on multi-account providers.
+  useEffect(() => {
+    if (!open) return
+    setRows((cur) =>
+      cur.map((r) => {
+        if (r.account_id || !SEAT_SUPPORTS_ACCOUNT.has(r.provider)) return r
+        const accts = accountsFor(r.provider)
+        return accts.length >= 2 ? { ...r, account_id: accts[0].id } : r
+      }),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, claudeAccountsQuery.data, agyAccountsQuery.data])
 
   const save = useMutation({
     mutationFn: () =>
       updateRoundTable(rt.id, {
         framing: framing.trim(),
-        seats: seats.map<Seat>((provider) => ({
-          provider,
-          model: models[provider]?.trim() || undefined,
-          account_id: SEAT_SUPPORTS_ACCOUNT.has(provider)
-            ? seatAccounts[provider]?.trim() || undefined
+        seats: rows.map<Seat>((r) => ({
+          provider: r.provider,
+          name: r.name.trim() || undefined,
+          model: r.model.trim() || undefined,
+          account_id: SEAT_SUPPORTS_ACCOUNT.has(r.provider)
+            ? r.account_id.trim() || undefined
             : undefined,
-          persona: personas[provider]?.trim() || undefined,
+          persona: r.persona.trim() || undefined,
         })),
       }),
     onSuccess: () => {
@@ -123,7 +113,7 @@ export function RolesDialog({ rt, open, onClose }: Props) {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const canSave = seats.length >= 1
+  const canSave = rows.length >= 1
 
   return (
     <Dialog
@@ -156,20 +146,10 @@ export function RolesDialog({ rt, open, onClose }: Props) {
           <div className="flex flex-col gap-1.5">
             <Label>{t('web.roundTable.dialog.seats')}</Label>
             <SeatPicker
-              seats={seats}
-              models={models}
-              seatAccounts={seatAccounts}
-              personas={personas}
+              rows={rows}
+              onChange={setRows}
               modelOptions={modelsQuery.data ?? {}}
               accountsFor={accountsFor}
-              onToggle={toggleSeat}
-              onModel={(p, v) => setModels((cur) => ({ ...cur, [p]: v }))}
-              onAccount={(p, v) =>
-                setSeatAccounts((cur) => ({ ...cur, [p]: v }))
-              }
-              onPersona={(p, v) =>
-                setPersonas((cur) => ({ ...cur, [p]: v }))
-              }
             />
             {!canSave && (
               <span className="text-[11px] text-state-failed">

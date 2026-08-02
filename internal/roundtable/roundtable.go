@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -95,7 +96,28 @@ type Seat struct {
 	// the security reviewer" / "focus only on performance"). Layered on top of
 	// the cross-vendor diversity to give each member a distinct lens.
 	Persona string `json:"persona,omitempty"`
+	// Name is the seat's display identity ("melanie", "security-hawk").
+	// Optional — defaults to the provider, which preserves the classic
+	// one-seat-per-vendor behaviour. Naming seats is what allows SEVERAL
+	// members on the SAME provider (a council of distinct personas all
+	// backed by claude). Mentions address the identity: @melanie.
+	Name string `json:"name,omitempty"`
 }
+
+// Identity is the seat's addressing key: the lowercased name when set,
+// else the provider. Unique per table (normalizeSeats enforces it);
+// used for @mentions, reply routing, plan assignment and message
+// attribution. Execution paths (which CLI to spawn) keep .Provider.
+func (s Seat) Identity() string {
+	if n := strings.ToLower(strings.TrimSpace(s.Name)); n != "" {
+		return n
+	}
+	return s.Provider
+}
+
+// seatNameRe keeps names mention-safe: they appear as @<identity>
+// tokens in chat and as filenames-adjacent labels.
+var seatNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 // validSeatProvider mirrors the worker's AgentWorker.buildCommand switch —
 // every provider with a headless path can be a seat: claude / codex /
@@ -136,10 +158,19 @@ func normalizeSeats(seats []Seat) ([]Seat, error) {
 		if !validSeatProvider(s.Provider) {
 			return nil, fmt.Errorf("roundtable: seat provider %q is not supported (want claude|codex|antigravity|grok|opencode)", s.Provider)
 		}
-		if seen[s.Provider] {
-			return nil, fmt.Errorf("roundtable: duplicate seat provider %q", s.Provider)
+		s.Name = strings.TrimSpace(s.Name)
+		if s.Name != "" && !seatNameRe.MatchString(s.Name) {
+			return nil, fmt.Errorf("roundtable: seat name %q must match ^[a-zA-Z0-9][a-zA-Z0-9_-]*$", s.Name)
 		}
-		seen[s.Provider] = true
+		// Uniqueness is by IDENTITY (name, else provider): several seats
+		// may share a provider when each carries a distinct name — the
+		// named-council case. A named seat must also not shadow another
+		// seat's provider identity.
+		id := s.Identity()
+		if seen[id] {
+			return nil, fmt.Errorf("roundtable: duplicate seat identity %q — name each seat uniquely", id)
+		}
+		seen[id] = true
 		s.Model = strings.TrimSpace(s.Model)
 		s.AccountID = strings.TrimSpace(s.AccountID)
 		s.Persona = strings.TrimSpace(s.Persona)
@@ -161,17 +192,34 @@ func parseMentions(content string, seats []Seat) []string {
 	if strings.Contains(lower, "@"+MentionAll) {
 		out := make([]string, len(seats))
 		for i, s := range seats {
-			out[i] = s.Provider
+			out[i] = s.Identity()
 		}
 		return out
 	}
 	var out []string
 	for _, s := range seats {
-		if strings.Contains(lower, "@"+s.Provider) {
-			out = append(out, s.Provider)
+		// Identity is the address (@melanie); the bare provider keeps
+		// working as an alias when it unambiguously names one seat.
+		if strings.Contains(lower, "@"+s.Identity()) {
+			out = append(out, s.Identity())
+			continue
+		}
+		if s.Identity() != s.Provider && strings.Contains(lower, "@"+s.Provider) &&
+			countSeatsOnProvider(seats, s.Provider) == 1 {
+			out = append(out, s.Identity())
 		}
 	}
 	return out
+}
+
+func countSeatsOnProvider(seats []Seat, provider string) int {
+	n := 0
+	for _, s := range seats {
+		if s.Provider == provider {
+			n++
+		}
+	}
+	return n
 }
 
 // RoundTable is one group chat.
@@ -204,6 +252,9 @@ type Message struct {
 	Role         string    `json:"role"`
 	SeatProvider string    `json:"seat_provider,omitempty"`
 	SeatModel    string    `json:"seat_model,omitempty"`
+	// SeatName is the speaking seat's display identity (named councils);
+	// empty for classic provider-identified seats, operator and system.
+	SeatName string `json:"seat_name,omitempty"`
 	Kind         string    `json:"kind"`
 	Content      string    `json:"content"`
 	Mentions     []string  `json:"mentions,omitempty"`
@@ -473,10 +524,10 @@ func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
 	}
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO round_table_messages
-			(id, round_table_id, role, seat_provider, seat_model, kind, content, mentions)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, round_table_id, role, seat_provider, seat_model, kind, content, mentions, created_at`,
-		newID("rtm_"), m.RoundTableID, m.Role, m.SeatProvider, m.SeatModel, m.Kind, m.Content, mentionsJSON)
+			(id, round_table_id, role, seat_provider, seat_model, seat_name, kind, content, mentions)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, round_table_id, role, seat_provider, seat_model, seat_name, kind, content, mentions, created_at`,
+		newID("rtm_"), m.RoundTableID, m.Role, m.SeatProvider, m.SeatModel, m.SeatName, m.Kind, m.Content, mentionsJSON)
 	out, err := scanMessage(row)
 	if err != nil {
 		return Message{}, fmt.Errorf("roundtable: append message: %w", err)
@@ -491,7 +542,7 @@ func (s *Store) Messages(ctx context.Context, roundTableID string, limit int) ([
 		limit = 500
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, round_table_id, role, seat_provider, seat_model, kind, content, mentions, created_at
+		SELECT id, round_table_id, role, seat_provider, seat_model, seat_name, kind, content, mentions, created_at
 		  FROM round_table_messages
 		 WHERE round_table_id = $1
 		 ORDER BY created_at ASC LIMIT $2`, roundTableID, limit)
@@ -516,7 +567,7 @@ func (s *Store) Messages(ctx context.Context, roundTableID string, limit int) ([
 // finding); ordering ties broken by id so exports are reproducible.
 func (s *Store) MessagesAll(ctx context.Context, roundTableID string) ([]Message, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, round_table_id, role, seat_provider, seat_model, kind, content, mentions, created_at
+		SELECT id, round_table_id, role, seat_provider, seat_model, seat_name, kind, content, mentions, created_at
 		  FROM round_table_messages
 		 WHERE round_table_id = $1
 		 ORDER BY created_at ASC, id ASC`, roundTableID)
@@ -562,7 +613,7 @@ func scanMessage(row rowScanner) (Message, error) {
 	var m Message
 	var mentionsJSON []byte
 	if err := row.Scan(&m.ID, &m.RoundTableID, &m.Role, &m.SeatProvider, &m.SeatModel,
-		&m.Kind, &m.Content, &mentionsJSON, &m.CreatedAt); err != nil {
+		&m.SeatName, &m.Kind, &m.Content, &mentionsJSON, &m.CreatedAt); err != nil {
 		return Message{}, err
 	}
 	if len(mentionsJSON) > 0 {

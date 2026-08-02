@@ -43,6 +43,9 @@ func RenderExport(rt RoundTable, msgs []Message, now time.Time) (filename, conte
 	seats := make([]string, 0, len(rt.Seats))
 	for _, s := range rt.Seats {
 		part := s.Provider
+		if s.Name != "" {
+			part = s.Name + " [" + s.Provider + "]"
+		}
 		if s.Model != "" {
 			part += " (" + s.Model + ")"
 		}
@@ -60,7 +63,10 @@ func RenderExport(rt RoundTable, msgs []Message, now time.Time) (filename, conte
 	}
 	b.WriteString("\n---\n\n")
 	for _, m := range msgs {
-		who := m.SeatProvider
+		who := m.SeatName
+		if who == "" {
+			who = m.SeatProvider
+		}
 		switch m.Role {
 		case RoleOperator:
 			who = "Operator"

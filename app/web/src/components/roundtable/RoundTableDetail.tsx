@@ -192,8 +192,13 @@ export function RoundTableDetail({
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {rt.seats.map((s) => (
-              <Badge key={s.provider} variant="muted" className="capitalize">
-                {s.provider}
+              <Badge
+                key={(s.name || s.provider) + s.provider}
+                variant="muted"
+                className="capitalize"
+                title={s.name ? `${s.name} (${s.provider})` : s.provider}
+              >
+                {s.name || s.provider}
               </Badge>
             ))}
             {rt.cwd && (
@@ -400,12 +405,14 @@ export function RoundTableDetail({
             </span>
             {rt.seats.map((s) => (
               <button
-                key={s.provider}
+                key={(s.name || s.provider) + s.provider}
                 type="button"
-                onClick={() => insertMention(s.provider)}
+                onClick={() =>
+                  insertMention((s.name || s.provider).toLowerCase())
+                }
                 className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
               >
-                @{s.provider}
+                @{(s.name || s.provider).toLowerCase()}
               </button>
             ))}
             {rt.seats.length > 1 && (
@@ -549,7 +556,9 @@ function MessageBubble({ m }: { m: Message }) {
       >
         <div className="mb-0.5 flex items-center gap-1.5">
           <span className="text-[11px] font-medium capitalize">
-            {isOperator ? t('web.roundTable.you') : m.seat_provider}
+            {isOperator
+              ? t('web.roundTable.you')
+              : m.seat_name || m.seat_provider}
           </span>
           {isSummary && (
             <Badge variant="accent">{t('web.roundTable.summary')}</Badge>
@@ -581,7 +590,7 @@ function computeAwaiting(messages: Message[]): boolean {
   for (let i = lastOp + 1; i < messages.length; i++) {
     const m = messages[i]
     if ((m.role === 'seat' || m.role === 'system') && m.seat_provider) {
-      replied.add(m.seat_provider)
+      replied.add((m.seat_name || m.seat_provider).toLowerCase())
     }
   }
   return mentions.some((p: string) => !replied.has(p as SeatProvider))
