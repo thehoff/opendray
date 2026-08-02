@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import {
   Download,
   FolderDown,
+  FolderPlus,
   ListChecks,
   Loader2,
   Play,
@@ -23,6 +24,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { HandoffDialog } from './HandoffDialog'
+import { KickoffDialog } from './KickoffDialog'
 import { RolesDialog } from './RolesDialog'
 import { PlanDialog } from './PlanDialog'
 import {
@@ -59,6 +61,7 @@ export function RoundTableDetail({
   const navigate = useNavigate()
   const [draft, setDraft] = useState('')
   const [handoffOpen, setHandoffOpen] = useState(false)
+  const [kickoffOpen, setKickoffOpen] = useState(false)
   const [rolesOpen, setRolesOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -250,6 +253,16 @@ export function RoundTableDetail({
             <Download className="size-3.5" />
             Export
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={messages.length === 0}
+            onClick={() => setKickoffOpen(true)}
+            title="Create a project from this discussion (folder + framing docs + rebind)"
+          >
+            <FolderPlus className="size-3.5" />
+            Kick off
+          </Button>
           {rt.cwd && (
             <Button
               variant="outline"
@@ -423,6 +436,20 @@ export function RoundTableDetail({
 
       <PlanDialog rt={rt} open={planOpen} onClose={() => setPlanOpen(false)} />
 
+      <KickoffDialog
+        rt={rt}
+        framingPrefill={
+          [...messages].reverse().find((m) => m.kind === 'summary')?.content ??
+          buildMarkdown(rt, messages).content
+        }
+        open={kickoffOpen}
+        onClose={() => setKickoffOpen(false)}
+        onDone={() => {
+          setKickoffOpen(false)
+          // Chain straight into the first working session in the new dir.
+          setHandoffOpen(true)
+        }}
+      />
       <HandoffDialog
         rt={rt}
         open={handoffOpen}

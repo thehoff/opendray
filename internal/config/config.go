@@ -14,24 +14,36 @@ import (
 )
 
 type Config struct {
-	Listen    string          `toml:"listen" json:"listen"`
-	Database  DatabaseConfig  `toml:"database" json:"database"`
-	Admin     AdminConfig     `toml:"admin" json:"admin"`
-	Log       LogConfig       `toml:"log" json:"log"`
-	Session   SessionConfig   `toml:"session" json:"session"`
-	Vault     VaultConfig     `toml:"vault" json:"vault"`
-	MCP       MCPConfig       `toml:"mcp" json:"mcp"`
-	Providers ProvidersConfig `toml:"providers" json:"providers"`
-	Memory    MemoryConfig    `toml:"memory" json:"memory"`
-	Backup    BackupConfig    `toml:"backup" json:"backup"`
-	Knowledge KnowledgeConfig `toml:"knowledge" json:"knowledge"`
-	Dbtool    DbtoolConfig    `toml:"dbtool" json:"dbtool"`
+	Listen     string           `toml:"listen" json:"listen"`
+	Database   DatabaseConfig   `toml:"database" json:"database"`
+	Admin      AdminConfig      `toml:"admin" json:"admin"`
+	Log        LogConfig        `toml:"log" json:"log"`
+	Session    SessionConfig    `toml:"session" json:"session"`
+	Vault      VaultConfig      `toml:"vault" json:"vault"`
+	MCP        MCPConfig        `toml:"mcp" json:"mcp"`
+	Providers  ProvidersConfig  `toml:"providers" json:"providers"`
+	Memory     MemoryConfig     `toml:"memory" json:"memory"`
+	Backup     BackupConfig     `toml:"backup" json:"backup"`
+	Knowledge  KnowledgeConfig  `toml:"knowledge" json:"knowledge"`
+	Dbtool     DbtoolConfig     `toml:"dbtool" json:"dbtool"`
+	Roundtable RoundtableConfig `toml:"roundtable" json:"roundtable"`
 
 	// FilePath is the path config.toml was loaded from. Set by Load
 	// after a successful read so the runtime can find the same file
 	// to write back through the Settings API. Empty when running in
 	// env-only mode. Not serialised back to toml.
 	FilePath string `toml:"-" json:"-"`
+}
+
+// RoundtableConfig tunes the Round Table feature.
+type RoundtableConfig struct {
+	// ProjectBootstrapCommand, when set, runs at "kick off project"
+	// instead of the built-in mkdir + `git init -b main`. Placeholders
+	// {name}, {dir}, {parent} are substituted (shell-quoted) — e.g.
+	// `localrepo bootstrap {name}` to route project creation through
+	// the operator's own scaffolding tool. The command is operator
+	// config, never request data.
+	ProjectBootstrapCommand string `toml:"project_bootstrap_command" json:"project_bootstrap_command"`
 }
 
 // ProvidersConfig groups the on-disk locations where each external
@@ -605,6 +617,9 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("OPENDRAY_KNOWLEDGE_ENABLED"); v == "1" || v == "true" {
 		cfg.Knowledge.Enabled = true
+	}
+	if v := os.Getenv("OPENDRAY_ROUNDTABLE_BOOTSTRAP_COMMAND"); v != "" {
+		cfg.Roundtable.ProjectBootstrapCommand = v
 	}
 	if v := os.Getenv("OPENDRAY_DBTOOL_ENABLED"); v != "" {
 		b := v == "1" || v == "true"

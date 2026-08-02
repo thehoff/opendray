@@ -230,6 +230,32 @@ export async function deleteRoundTableProfile(id: string): Promise<void> {
   await api<void>(`/api/v1/round-table-profiles/${id}`, { method: 'DELETE' })
 }
 
+// ── Kick off project: discussion → ready-to-work project dir ────────
+
+export interface KickoffInput {
+  parent_dir: string
+  name: string
+  framing_doc: string
+  run_bootstrap: boolean
+}
+
+export interface KickoffResult {
+  cwd: string
+  bootstrap_used: boolean
+  bootstrap_output?: string
+  kickoff_doc: string
+}
+
+export async function kickoffProject(
+  id: string,
+  input: KickoffInput,
+): Promise<KickoffResult> {
+  return api<KickoffResult>(`/api/v1/round-tables/${id}/kickoff`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
 // POST a message. @mentioned members (@claude/@codex/@antigravity/@grok/
 // @opencode/@all) reply asynchronously — poll GET while replies land.
 export async function postMessage(id: string, content: string): Promise<Message> {

@@ -26,6 +26,10 @@ type Handlers struct {
 	store *Store
 	svc   *Service
 	log   *slog.Logger
+	// bootstrapCmd is the operator-configured "kick off project"
+	// command ([roundtable].project_bootstrap_command); empty = the
+	// built-in mkdir + git init path.
+	bootstrapCmd string
 }
 
 // NewHandlers wires the surface. store + svc required.
@@ -53,6 +57,7 @@ func (h *Handlers) Mount(r chi.Router) {
 		r.Put("/{id}/plan", h.setPlan)
 		r.Post("/{id}/plan/run", h.runStep)
 		r.Post("/{id}/handoff", h.handoff)
+		r.Post("/{id}/kickoff", h.kickoff)
 		r.Post("/{id}/close", h.close)
 		r.Post("/{id}/reopen", h.reopen)
 		r.Delete("/{id}", h.remove)
