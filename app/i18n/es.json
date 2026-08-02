@@ -2057,6 +2057,10 @@
         "antigravity": {
           "title": "Almacenamiento · Antigravity",
           "desc": "Almacén SQLite por conversación de Antigravity (agy)."
+        },
+        "roundtable": {
+          "title": "Round Table",
+          "desc": "Kickoff project scaffolds."
         }
       },
       "loading": "Cargando ajustes del servidor…",

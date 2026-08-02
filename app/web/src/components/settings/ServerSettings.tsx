@@ -65,6 +65,7 @@ export const SERVER_SECTIONS = [
   { id: 'claude' },
   { id: 'codex' },
   { id: 'antigravity' },
+  { id: 'roundtable' },
 ] as const
 
 export type ServerSectionId = (typeof SERVER_SECTIONS)[number]['id']
@@ -99,6 +100,7 @@ const RESTART_REQUIRED_SECTIONS: Record<ServerSectionId, boolean> = {
   claude: false, // history paths are read on each request, no restart needed
   codex: false,
   antigravity: false,
+  roundtable: true, // scaffold options are bound at app.New
 }
 
 interface ServerSettingsProps {
@@ -1281,6 +1283,70 @@ function SectionForm({
           )}
         </FormGrid>
       )
+
+    case 'roundtable': {
+      const rows = c.roundtable?.bootstrap ?? []
+      const setRows = (
+        next: { name: string; command: string }[],
+      ) => setDraft({ ...draft, roundtable: { bootstrap: next } })
+      return (
+        <div className="flex flex-col gap-4">
+          <p className="text-[11px] text-muted-foreground leading-snug">
+            Named scaffold commands offered by the round-table
+            &quot;Kick off project&quot; wizard. Commands run ON THE
+            GATEWAY HOST at kickoff with {'{name}'}, {'{dir}'} and{' '}
+            {'{parent}'} substituted (shell-quoted). The wizard always
+            offers &quot;None — mkdir + git init&quot; as the default.
+          </p>
+          {rows.map((row, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <Input
+                value={row.name}
+                onChange={(e) =>
+                  setRows(
+                    rows.map((r, j) =>
+                      j === i ? { ...r, name: e.target.value } : r,
+                    ),
+                  )
+                }
+                placeholder="name shown in the wizard"
+                className="h-9 w-56 shrink-0"
+              />
+              <Input
+                value={row.command}
+                onChange={(e) =>
+                  setRows(
+                    rows.map((r, j) =>
+                      j === i ? { ...r, command: e.target.value } : r,
+                    ),
+                  )
+                }
+                placeholder="localrepo bootstrap {name}"
+                className="h-9 font-mono flex-1"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setRows(rows.filter((_, j) => j !== i))}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRows([...rows, { name: '', command: '' }])}
+            >
+              Add scaffold
+            </Button>
+          </div>
+        </div>
+      )
+    }
   }
 }
 
@@ -1568,6 +1634,9 @@ function mergeSection(
         ...out.providers,
         antigravity: src.providers.antigravity,
       }
+      break
+    case 'roundtable':
+      out.roundtable = src.roundtable
       break
   }
   return out

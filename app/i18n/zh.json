@@ -2057,6 +2057,10 @@
         "antigravity": {
           "title": "存储 · Antigravity",
           "desc": "Antigravity (agy) 按会话存储的 SQLite 库。"
+        },
+        "roundtable": {
+          "title": "Round Table",
+          "desc": "Kickoff project scaffolds."
         }
       },
       "loading": "正在加载服务器设置…",

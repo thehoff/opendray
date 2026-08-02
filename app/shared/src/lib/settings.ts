@@ -105,6 +105,12 @@ export interface ServerConfig {
   knowledge: {
     enabled: boolean
   }
+  roundtable: {
+    // Named "kick off project" scaffold commands. Editing these from
+    // the browser is deliberate operator opt-in — they execute on the
+    // gateway host at kickoff.
+    bootstrap: { name: string; command: string }[] | null
+  }
 }
 
 export interface SettingsResponse {
@@ -202,5 +208,6 @@ export function emptyConfig(): ServerConfig {
       pg_restore_path: '',
     },
     knowledge: { enabled: false },
+    roundtable: { bootstrap: [] },
   }
 }

@@ -2057,6 +2057,10 @@
         "antigravity": {
           "title": "Storage · Antigravity",
           "desc": "Antigravity (agy) per-conversation SQLite store."
+        },
+        "roundtable": {
+          "title": "Round Table",
+          "desc": "Kickoff project scaffolds."
         }
       },
       "loading": "Loading server settings…",
