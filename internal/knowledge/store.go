@@ -329,7 +329,9 @@ func (s *Store) ListProjectScopeKeys(ctx context.Context) ([]string, error) {
 		SELECT DISTINCT scope_key FROM knowledge_nodes
 		WHERE scope = 'project' AND scope_key <> '' AND archived_at IS NULL
 		UNION
-		SELECT DISTINCT cwd FROM session_logs WHERE cwd <> ''`)
+		SELECT DISTINCT cwd FROM session_logs WHERE cwd <> ''
+		UNION
+		SELECT DISTINCT cwd FROM project_docs WHERE cwd <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("knowledge: list project scope keys: %w", err)
 	}
