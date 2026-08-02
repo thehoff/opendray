@@ -6,16 +6,16 @@
 # with one knowledge sweep so Overviews draft for everything adopted.
 #
 # Usage:
-#   OPENDRAY_ADMIN_PASSWORD_FILE=~/agentic/opendray/etc/admin-pass.txt \
+#   OPENDRAY_ADMIN_PASSWORD_FILE=/path/to/admin-pass.txt \
 #     scripts/adopt-projects.sh [CODE_DIR] [DAYS]
 #
-# Defaults: CODE_DIR=~/Personas/thehoff/code  DAYS=30  gateway http://127.0.0.1:8770
+# Defaults: CODE_DIR=~/code  DAYS=30  gateway http://127.0.0.1:8770
 set -euo pipefail
 
 GATE="${OPENDRAY_URL:-http://127.0.0.1:8770}"
-CODE_DIR="${1:-$HOME/Personas/thehoff/code}"
+CODE_DIR="${1:-$HOME/code}"
 DAYS="${2:-30}"
-PASS_FILE="${OPENDRAY_ADMIN_PASSWORD_FILE:-$HOME/agentic/opendray/etc/admin-pass.txt}"
+PASS_FILE="${OPENDRAY_ADMIN_PASSWORD_FILE:?set OPENDRAY_ADMIN_PASSWORD_FILE to the admin password file}"
 
 TOK=$(curl -s -X POST "$GATE/api/v1/auth/login" -H 'Content-Type: application/json' \
   -d "{\"username\":\"${OPENDRAY_ADMIN_USER:-admin}\",\"password\":\"$(cat "$PASS_FILE")\"}" |
